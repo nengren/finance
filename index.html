@@ -6086,7 +6086,7 @@
         
         function exportBackup() {
             const data = {
-                version: '4.3',
+                version: '4.4',
                 exportDate: new Date().toISOString(),
                 suppliers: loadData(STORAGE_KEYS.suppliers),
                 bank: loadData(STORAGE_KEYS.bank),
@@ -6096,7 +6096,11 @@
                 sku: loadData(STORAGE_KEYS.sku),
                 supplierMgmt: loadData(STORAGE_KEYS.supplierMgmt),
                 checks: loadData(STORAGE_KEYS.checks),
-                cashCheck: loadData(STORAGE_KEYS.cashCheck)
+                cashCheck: loadData(STORAGE_KEYS.cashCheck),
+                prepayClients: loadData(STORAGE_KEYS.prepayClients),
+                prepayRecords: loadData(STORAGE_KEYS.prepayRecords),
+                bankAccounts: loadData(STORAGE_KEYS.bankAccounts),
+                cashflow: loadData(STORAGE_KEYS.cashflow)
             };
             
             const json = JSON.stringify(data, null, 2);
@@ -6176,6 +6180,10 @@
                     saveData(STORAGE_KEYS.supplierMgmt, data.supplierMgmt || []);
                     saveData(STORAGE_KEYS.checks, data.checks || []);
                     saveData(STORAGE_KEYS.cashCheck, data.cashCheck || []);
+                    saveData(STORAGE_KEYS.prepayClients, data.prepayClients || []);
+                    saveData(STORAGE_KEYS.prepayRecords, data.prepayRecords || []);
+                    if (data.bankAccounts) saveData(STORAGE_KEYS.bankAccounts, data.bankAccounts);
+                    if (data.cashflow) saveData(STORAGE_KEYS.cashflow, data.cashflow);
                     
                     // 重新执行迁移（如果是旧版备份）
                     localStorage.removeItem('finance_migration_v4_3_done');
