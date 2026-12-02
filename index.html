@@ -7362,16 +7362,10 @@
                 }
             });
             
-            // 2. 待到期支票自动同步（只同步BDO账户的支票，其他账户的不计入BDO现金流）
-            const accounts = getBankAccounts();
-            const bdoAcc = accounts.find(a => a.name.toLowerCase().includes('bdo') && a.currency === 'PHP');
-            const bdoId  = bdoAcc ? String(bdoAcc.id) : null;
+            // 2. 待到期支票自动同步（所有PHP账户的待到期支票均计入现金流）
             const checks = loadData(STORAGE_KEYS.checks);
             checks.forEach(c => {
                 if (c.status !== 'pending') return;
-                // 老支票无 bankAccountId 默认视为 BDO；有 bankAccountId 则必须匹配 BDO
-                const isForBdo = !c.bankAccountId || (bdoId && String(c.bankAccountId) === bdoId);
-                if (!isForBdo) return;
                 const d = new Date(c.dueDate);
                 d.setHours(0,0,0,0);
                 if (d >= today && d <= endDate) {
