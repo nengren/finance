@@ -5946,11 +5946,11 @@
             // ===== Sheet2: 银行日记账（菲币）— 每个账户单独一页 =====
             const phpAccounts = getBankAccounts().filter(a => a.currency === 'PHP');
             const phpAccountJournals = phpAccounts.map(acc => {
-                const accRecords = bank.filter(b => getCurrency(b) === 'PHP' && String(b.accountId) === String(acc.id));
+                const accRecords = bank.filter(b => getCurrency(b) === 'PHP' && String(b.accountId) === String(acc.id) && !b.internalSettlement);
                 return { name: acc.name, journal: buildJournal(accRecords, `银行日记账-${acc.name}`, false, effectiveStart, effectiveEnd) };
             });
             // 兼容：若有菲币记录但找不到对应账户ID（旧数据），归入"其他"
-            const phpOrphanRecords = bank.filter(b => getCurrency(b) === 'PHP' && !phpAccounts.some(a => String(a.id) === String(b.accountId)));
+            const phpOrphanRecords = bank.filter(b => getCurrency(b) === 'PHP' && !phpAccounts.some(a => String(a.id) === String(b.accountId)) && !b.internalSettlement);
             if (phpOrphanRecords.length > 0) {
                 phpAccountJournals.push({ name: '其他', journal: buildJournal(phpOrphanRecords, '银行日记账-其他(PHP)', false, effectiveStart, effectiveEnd) });
             }
