@@ -582,7 +582,7 @@
         <div class="header" style="position:relative;">
             <h1>💰 财务管理系统 V4.3</h1>
             <p class="subtitle">Ken专用版 - 仓库/网店实体分账 & 内部结算 & 双币种 | 更新:2026-05-27</p>
-            <span id="app_version_badge" style="position:absolute;top:10px;right:14px;background:#1565c0;color:#fff;font-size:12px;font-weight:700;padding:3px 10px;border-radius:20px;letter-spacing:0.5px;opacity:0.85;">v4.4.2</span>
+            <span id="app_version_badge" style="position:absolute;top:10px;right:14px;background:#1565c0;color:#fff;font-size:12px;font-weight:700;padding:3px 10px;border-radius:20px;letter-spacing:0.5px;opacity:0.85;">v4.4.3</span>
         </div>
         
         <div class="tabs">
@@ -6065,10 +6065,56 @@
             
             supplierSummary.push([]);
             supplierSummary.push(['合计', grandPurchase, '', '', grandPaid, grandDebt, grandPending, '']);
-            
+
+            // ===== Sheet8: 客户预充值对账 =====
+            const prepayClients = loadData(STORAGE_KEYS.prepayClients);
+            const prepayRecords = loadData(STORAGE_KEYS.prepayRecords);
+            const prepaySheet = [
+                ['客户预充值对账'],
+                [`报表期间: ${displayStart} 至 ${displayEnd}`],
+                [`生成时间: ${formatDate(now)}`],
+                []
+            ];
+
+            if (prepayClients.length === 0) {
+                prepaySheet.push(['（无客户预充值记录）']);
+            } else {
+                prepayClients.forEach(client => {
+                    const clientRecords = prepayRecords
+                        .filter(r => String(r.clientId) === String(client.id))
+                        .sort((a, b) => a.date.localeCompare(b.date));
+                    if (clientRecords.length === 0) return;
+
+                    const sym = client.currency === 'CNY' ? '¥' : '₱';
+                    prepaySheet.push([`客户: ${client.name}（${client.currency}）`]);
+                    prepaySheet.push(['日期', '类型', `金额(${sym})`, '余额', '备注']);
+
+                    let runBal = 0;
+                    clientRecords.forEach(r => {
+                        const amt = Number(r.amount);
+                        runBal += r.type === '充值' ? amt : -amt;
+                        prepaySheet.push([
+                            r.date,
+                            r.type,
+                            r.type === '充值' ? amt : -amt,
+                            Math.round(runBal * 100) / 100,
+                            r.notes || ''
+                        ]);
+                    });
+
+                    const totalIn  = clientRecords.filter(r => r.type === '充值').reduce((s, r) => s + Number(r.amount), 0);
+                    const totalOut = clientRecords.filter(r => r.type === '扣款').reduce((s, r) => s + Number(r.amount), 0);
+                    prepaySheet.push([]);
+                    prepaySheet.push(['', '累计充值', totalIn, '', '']);
+                    prepaySheet.push(['', '累计扣款', -totalOut, '', '']);
+                    prepaySheet.push(['', '当前余额', Math.round((totalIn - totalOut) * 100) / 100, '', '']);
+                    prepaySheet.push([]);
+                });
+            }
+
             // ===== 创建工作簿 =====
             const wb = XLSX.utils.book_new();
-            
+
             XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(overview), '经营概况');
             phpAccountJournals.forEach(({ name, journal }) => {
                 // Sheet名最长31字符（Excel限制），截断处理
@@ -6076,19 +6122,23 @@
                 XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(journal), sheetName);
             });
             XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(cashJournal), '备用金日记账');
-            
+
             if (cnyBankAll2.length > 0) {
                 XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(cnyJournal), '银行日记账(CNY)');
             }
-            
+
             XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(checkRegister), '支票登记簿');
             XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(supplierDetail), '供应商对账明细');
             XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(supplierSummary), '供应商汇总');
-            
+            if (prepayClients.length > 0) {
+                XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(prepaySheet), '客户预充值对账');
+            }
+
+            const sheetCount = 7 + (prepayClients.length > 0 ? 1 : 0) + (cnyBankAll2.length > 0 ? 1 : 0) + (phpAccountJournals.length - 1);
             const filename = `经营报表_${startStr || 'all'}_${endStr || 'all'}.xlsx`;
             XLSX.writeFile(wb, filename);
-            
-            alert('✅ Excel报表导出成功！共7个工作表');
+
+            alert(`✅ Excel报表导出成功！共${sheetCount}个工作表`);
         }
         /* ========== EXCEL EXPORT END ========== */
         
