@@ -2216,21 +2216,24 @@
                 });
             }
             
-            // Step 4: BDO→开时 内部划转（开时原有 1034.68，从BDO历史池里分出来）
-            // 两笔配对，entity=仓库 互相抵消，不影响仓库/网店归属
-            if (kaiAcc) {
-                const seedAmt = 1034.68;
-                const seedId  = Date.now();
-                const today   = new Date().toISOString().split('T')[0];
-                bank.push({ id: seedId,   date: today, type: '支出', businessType: '', costCategory: '', currency: 'PHP', accountId: String(bdoAcc.id), entity: '仓库', amount: seedAmt, source: '账户初始化内部划转', notes: 'BDO→开时账户初始划转', relatedSupplier: '', settlementPairId: seedId });
-                bank.push({ id: seedId+1, date: today, type: '收入', businessType: '自营', costCategory: '', currency: 'PHP', accountId: String(kaiAcc.id), entity: '仓库', amount: seedAmt, source: '账户初始化内部划转', notes: 'BDO→开时账户初始划转', relatedSupplier: '', settlementPairId: seedId });
-            }
-            
             saveData(STORAGE_KEYS.bank, bank);
             localStorage.setItem(migKey, Date.now().toString());
             console.log('账户统一迁移 v2 完成');
         }
         
+        // ===== 清除错误的 BDO→开时 初始化划转（v2迁移遗留脏数据）=====
+        function cleanBdoKaiInitRecords() {
+            const migKey = 'finance_clean_bdo_kai_init_done';
+            if (localStorage.getItem(migKey)) return;
+            const bank = loadData(STORAGE_KEYS.bank);
+            const cleaned = bank.filter(b => !(b.source === '账户初始化内部划转' && b.notes && b.notes.includes('BDO→开时')));
+            if (cleaned.length < bank.length) {
+                saveData(STORAGE_KEYS.bank, cleaned);
+                console.log('清除 BDO→开时 错误初始化记录', bank.length - cleaned.length, '条');
+            }
+            localStorage.setItem(migKey, Date.now().toString());
+        }
+
         // 内部结算孤儿记录修复：通过 settlementPairId 配对，把有 accountId 的补给没有的
         // ===== 内部结算修复（合并版，替代所有旧版迁移）=====
         function runSettlementFix() {
@@ -2286,6 +2289,7 @@
             runBankAccountInitBalance();
             runCCBInitBalance();
             runAccountMigration_v2();
+            cleanBdoKaiInitRecords();  // 清除 v2 迁移写入的错误 BDO→开时 划转记录
             runSettlementFix();   // 内部结算：补 accountId + 打标记（合并版）
 
             
