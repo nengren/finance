@@ -1948,6 +1948,8 @@
             bankAccounts: 'finance_bank_accounts',
             cashflow: 'finance_cashflow',
             cashflowWeekly: 'finance_cashflow_weekly',
+            cashflowWeeklyExcl: 'finance_cashflow_weekly_excl',
+            cashflowWeeklyOvr: 'finance_cashflow_weekly_ovr',
             prepayClients: 'finance_prepay_clients',
             prepayRecords: 'finance_prepay_records'
         };
@@ -7332,29 +7334,37 @@
             return defaults;
         }
 
-        function editWeeklyItem(id) {
+        function editWeeklyItem(id, dateStr) {
             const templates = getWeeklyTemplates();
             const tpl = templates.find(t => t.id === id);
             if (!tpl) return;
-            const newAmtStr = prompt(`修改「${tpl.desc}」的金额（当前：${tpl.amount}）：`, tpl.amount);
+            // 读当前覆盖值（如有），否则用模板默认值
+            const ovrKey = STORAGE_KEYS.cashflowWeeklyOvr;
+            const ovrs = JSON.parse(localStorage.getItem(ovrKey) || '{}');
+            const ovrId = id + '_' + dateStr;
+            const curAmt  = ovrs[ovrId] ? ovrs[ovrId].amount : tpl.amount;
+            const curDesc = ovrs[ovrId] ? ovrs[ovrId].desc   : tpl.desc;
+            const newAmtStr = prompt(`修改「${curDesc}」${dateStr} 这一笔的金额（当前：${curAmt}）：`, curAmt);
             if (newAmtStr === null) return;
             const newAmt = Number(newAmtStr.replace(/,/g, ''));
             if (isNaN(newAmt) || newAmt <= 0) { alert('金额无效'); return; }
-            const newDesc = prompt(`修改描述（当前：${tpl.desc}）：`, tpl.desc);
+            const newDesc = prompt(`修改描述（当前：${curDesc}）：`, curDesc);
             if (newDesc === null) return;
-            tpl.amount = newAmt;
-            tpl.desc   = newDesc.trim() || tpl.desc;
-            localStorage.setItem(STORAGE_KEYS.cashflowWeekly, JSON.stringify(templates));
+            ovrs[ovrId] = { amount: newAmt, desc: (newDesc.trim() || curDesc) };
+            localStorage.setItem(ovrKey, JSON.stringify(ovrs));
             refreshCashflow();
         }
 
-        function deleteWeeklyItem(id) {
+        function deleteWeeklyItem(id, dateStr) {
             const templates = getWeeklyTemplates();
             const tpl = templates.find(t => t.id === id);
             if (!tpl) return;
-            if (!confirm(`删除「${tpl.desc}」？删除后每周不再自动生成此项。`)) return;
-            const updated = templates.filter(t => t.id !== id);
-            localStorage.setItem(STORAGE_KEYS.cashflowWeekly, JSON.stringify(updated));
+            if (!confirm(`删除「${tpl.desc}」${dateStr} 这一笔？（只删这一次，其他周不受影响）`)) return;
+            const exclKey = STORAGE_KEYS.cashflowWeeklyExcl;
+            const excls = JSON.parse(localStorage.getItem(exclKey) || '[]');
+            const exclId = id + '_' + dateStr;
+            if (!excls.includes(exclId)) excls.push(exclId);
+            localStorage.setItem(exclKey, JSON.stringify(excls));
             refreshCashflow();
         }
         // ===== 每周固定款项管理 END =====
@@ -7437,23 +7447,29 @@
                 }
             });
             
-            // 3. 每周四固定款项（从模板生成，可编辑/删除）
+            // 3. 每周四固定款项（从模板生成，可编辑/删除单次）
             const weeklyTemplates = getWeeklyTemplates();
+            const weeklyExcls = JSON.parse(localStorage.getItem(STORAGE_KEYS.cashflowWeeklyExcl) || '[]');
+            const weeklyOvrs  = JSON.parse(localStorage.getItem(STORAGE_KEYS.cashflowWeeklyOvr)  || '{}');
             weeklyTemplates.forEach(tpl => {
                 const cursor = new Date(today);
                 const diff = (tpl.dayOfWeek - cursor.getDay() + 7) % 7;
                 cursor.setDate(cursor.getDate() + diff);
                 while (cursor <= endDate) {
                     const dateStr = cursor.toISOString().split('T')[0];
-                    events.push({
-                        date: dateStr,
-                        dateObj: new Date(cursor),
-                        type: tpl.type,
-                        amount: tpl.amount,
-                        desc: tpl.desc,
-                        source: 'weekly',
-                        weeklyId: tpl.id
-                    });
+                    const ovrId = tpl.id + '_' + dateStr;
+                    if (!weeklyExcls.includes(ovrId)) {
+                        const ovr = weeklyOvrs[ovrId];
+                        events.push({
+                            date: dateStr,
+                            dateObj: new Date(cursor),
+                            type: tpl.type,
+                            amount: ovr ? ovr.amount : tpl.amount,
+                            desc:   ovr ? ovr.desc   : tpl.desc,
+                            source: 'weekly',
+                            weeklyId: tpl.id
+                        });
+                    }
                     cursor.setDate(cursor.getDate() + 7);
                 }
             });
@@ -7510,7 +7526,7 @@
                         const btns = e.source==='manual'
                             ? `<button onclick="editCfEntry(${e.id})" style="padding:1px 6px;font-size:11px;background:#e8f5e9;border:1px solid #a5d6a7;border-radius:3px;cursor:pointer;">编辑</button><button onclick="deleteCfEntry(${e.id})" style="padding:1px 6px;font-size:11px;background:#ffebee;border:1px solid #ef9a9a;border-radius:3px;cursor:pointer;color:#c62828;">删</button>`
                             : e.source==='weekly'
-                            ? `<button onclick="editWeeklyItem(${e.weeklyId})" style="padding:1px 6px;font-size:11px;background:#e8f5e9;border:1px solid #a5d6a7;border-radius:3px;cursor:pointer;">编辑</button><button onclick="deleteWeeklyItem(${e.weeklyId})" style="padding:1px 6px;font-size:11px;background:#ffebee;border:1px solid #ef9a9a;border-radius:3px;cursor:pointer;color:#c62828;">删</button>`
+                            ? `<button onclick="editWeeklyItem(${e.weeklyId},'${e.date}')" style="padding:1px 6px;font-size:11px;background:#e8f5e9;border:1px solid #a5d6a7;border-radius:3px;cursor:pointer;">编辑</button><button onclick="deleteWeeklyItem(${e.weeklyId},'${e.date}')" style="padding:1px 6px;font-size:11px;background:#ffebee;border:1px solid #ef9a9a;border-radius:3px;cursor:pointer;color:#c62828;">删</button>`
                             : '';
                         return `<div style="display:flex;align-items:center;gap:6px;margin-bottom:3px;">
                             <span style="color:#2e7d32;font-weight:600;">+${formatMoney(e.amount)}</span>
@@ -7524,7 +7540,7 @@
                         const btns = e.source==='manual'
                             ? `<button onclick="editCfEntry(${e.id})" style="padding:1px 6px;font-size:11px;background:#e8f5e9;border:1px solid #a5d6a7;border-radius:3px;cursor:pointer;">编辑</button><button onclick="deleteCfEntry(${e.id})" style="padding:1px 6px;font-size:11px;background:#ffebee;border:1px solid #ef9a9a;border-radius:3px;cursor:pointer;color:#c62828;">删</button>`
                             : e.source==='weekly'
-                            ? `<button onclick="editWeeklyItem(${e.weeklyId})" style="padding:1px 6px;font-size:11px;background:#e8f5e9;border:1px solid #a5d6a7;border-radius:3px;cursor:pointer;">编辑</button><button onclick="deleteWeeklyItem(${e.weeklyId})" style="padding:1px 6px;font-size:11px;background:#ffebee;border:1px solid #ef9a9a;border-radius:3px;cursor:pointer;color:#c62828;">删</button>`
+                            ? `<button onclick="editWeeklyItem(${e.weeklyId},'${e.date}')" style="padding:1px 6px;font-size:11px;background:#e8f5e9;border:1px solid #a5d6a7;border-radius:3px;cursor:pointer;">编辑</button><button onclick="deleteWeeklyItem(${e.weeklyId},'${e.date}')" style="padding:1px 6px;font-size:11px;background:#ffebee;border:1px solid #ef9a9a;border-radius:3px;cursor:pointer;color:#c62828;">删</button>`
                             : '';
                         return `<div style="display:flex;align-items:center;gap:6px;margin-bottom:3px;">
                             <span style="color:#c62828;font-weight:600;">-${formatMoney(e.amount)}</span>
