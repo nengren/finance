@@ -2234,6 +2234,24 @@
             localStorage.setItem(migKey, Date.now().toString());
         }
 
+        // ===== 清除重复的每周固定模板（同时存在周三+周四时，删掉周三旧模板）=====
+        function cleanDuplicateWeeklyTemplates() {
+            const migKey = 'finance_clean_weekly_dup_done';
+            if (localStorage.getItem(migKey)) return;
+            const stored = localStorage.getItem(STORAGE_KEYS.cashflowWeekly);
+            if (!stored) { localStorage.setItem(migKey, Date.now().toString()); return; }
+            const templates = JSON.parse(stored);
+            const hasWed = templates.some(t => t.dayOfWeek === 3);
+            const hasThu = templates.some(t => t.dayOfWeek === 4);
+            if (hasWed && hasThu) {
+                // 同时存在周三和周四模板 → 删掉周三的
+                const fixed = templates.filter(t => t.dayOfWeek !== 3);
+                localStorage.setItem(STORAGE_KEYS.cashflowWeekly, JSON.stringify(fixed));
+                console.log('清除重复周三固定模板', templates.length - fixed.length, '条');
+            }
+            localStorage.setItem(migKey, Date.now().toString());
+        }
+
         // 内部结算孤儿记录修复：通过 settlementPairId 配对，把有 accountId 的补给没有的
         // ===== 内部结算修复（合并版，替代所有旧版迁移）=====
         function runSettlementFix() {
@@ -2291,6 +2309,7 @@
             runAccountMigration_v2();
             cleanBdoKaiInitRecords();  // 清除 v2 迁移写入的错误 BDO→开时 划转记录
             runSettlementFix();   // 内部结算：补 accountId + 打标记（合并版）
+            cleanDuplicateWeeklyTemplates(); // 清除重复周三/周四模板
 
             
             const today = new Date().toISOString().split('T')[0];
