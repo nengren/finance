@@ -582,7 +582,7 @@
         <div class="header" style="position:relative;">
             <h1>💰 财务管理系统 V4.3</h1>
             <p class="subtitle">Ken专用版 - 仓库/网店实体分账 & 内部结算 & 双币种 | 更新:2026-05-27</p>
-            <span id="app_version_badge" style="position:absolute;top:10px;right:14px;background:#1565c0;color:#fff;font-size:12px;font-weight:700;padding:3px 10px;border-radius:20px;letter-spacing:0.5px;opacity:0.85;">v4.4.5</span>
+            <span id="app_version_badge" style="position:absolute;top:10px;right:14px;background:#1565c0;color:#fff;font-size:12px;font-weight:700;padding:3px 10px;border-radius:20px;letter-spacing:0.5px;opacity:0.85;">v2026.12.04-1</span>
         </div>
         
         <div class="tabs">
@@ -1040,6 +1040,14 @@
                             <label style="display:block;margin-bottom:5px;font-weight:600;color:#666;">🔍 关键词</label>
                             <input type="text" id="bank_filter_keyword" oninput="refreshBankTable()" placeholder="来源/备注" style="width:100%;padding:8px;border:1px solid #ddd;border-radius:5px;">
                         </div>
+                        <div style="flex:1;min-width:120px;">
+                            <label style="display:block;margin-bottom:5px;font-weight:600;color:#666;">✅ 核对状态</label>
+                            <select id="bank_filter_reconciled" onchange="refreshBankTable()" style="width:100%;padding:8px;border:1px solid #ddd;border-radius:5px;">
+                                <option value="">全部</option>
+                                <option value="未核对">⬜ 未核对</option>
+                                <option value="已核对">✅ 已核对</option>
+                            </select>
+                        </div>
                         <div style="flex:0;min-width:80px;align-self:flex-end;">
                             <button onclick="clearBankFilters()" class="btn btn-secondary" style="width:100%;">🔄 清空</button>
                         </div>
@@ -1059,6 +1067,7 @@
                             <th>成本分类</th>
                             <th>金额</th>
                             <th>来源/去向</th>
+                            <th style="min-width:60px;text-align:center;">核对</th>
                             <th>备注</th>
                             <th style="min-width:110px;">归属余额</th>
                             <th>操作</th>
@@ -4042,6 +4051,17 @@
             if (accF) accF.value = '';
             const amtF = document.getElementById('bank_filter_amount');
             if (amtF) amtF.value = '';
+            const recF = document.getElementById('bank_filter_reconciled');
+            if (recF) recF.value = '';
+            refreshBankTable();
+        }
+
+        function toggleBankReconciled(id) {
+            const bank = loadData(STORAGE_KEYS.bank);
+            const idx = bank.findIndex(b => b.id === id);
+            if (idx === -1) return;
+            bank[idx].reconciled = !bank[idx].reconciled;
+            saveData(STORAGE_KEYS.bank, bank);
             refreshBankTable();
         }
         
@@ -4060,7 +4080,8 @@
             const fAccount = document.getElementById('bank_filter_account')?.value;
             const fAmount  = document.getElementById('bank_filter_amount')?.value;
             const fKeyword = (document.getElementById('bank_filter_keyword')?.value || '').toLowerCase();
-            
+            const fReconciled = document.getElementById('bank_filter_reconciled')?.value || '';
+
             bank = bank.filter(item => {
                 if (fStart && item.date < fStart) return false;
                 if (fEnd && item.date > fEnd) return false;
@@ -4073,12 +4094,14 @@
                     const haystack = ((item.source || '') + ' ' + (item.notes || '')).toLowerCase();
                     if (!haystack.includes(fKeyword)) return false;
                 }
+                if (fReconciled === '已核对' && !item.reconciled) return false;
+                if (fReconciled === '未核对' && item.reconciled) return false;
                 return true;
             });
-            
+
             // 筛选汇总
             const summaryDiv = document.getElementById('bankFilterSummary');
-            const hasFilter = fStart || fEnd || fType || fCurrency || fEntity || fKeyword || fAmount || fAccount;
+            const hasFilter = fStart || fEnd || fType || fCurrency || fEntity || fKeyword || fAmount || fAccount || fReconciled;
             if (hasFilter && summaryDiv) {
                 const phpItems = bank.filter(b => getCurrency(b) === 'PHP');
                 const cnyItems = bank.filter(b => getCurrency(b) === 'CNY');
@@ -4100,7 +4123,7 @@
             }
             
             if (bank.length === 0) {
-                tbody.innerHTML = '<tr><td colspan="12" style="text-align:center;padding:40px;color:#999;">暂无记录</td></tr>';
+                tbody.innerHTML = '<tr><td colspan="13" style="text-align:center;padding:40px;color:#999;">暂无记录</td></tr>';
                 return;
             }
             
@@ -4172,6 +4195,14 @@
                         item.type === '转出至备用金' ? 'color:#7b1fa2' : 'color:#1976d2'}">
                         ${item.type === '支出' || item.type === '转出至备用金' ? '-' : '+'}${formatMoney(item.amount, cur)}</td>
                     <td>${item.source}</td>
+                    <td style="text-align:center;">
+                        <button onclick="toggleBankReconciled(${item.id})" title="${item.reconciled ? '已核对，点击取消' : '点击标记为已核对'}"
+                            style="width:30px;height:30px;border:2px solid ${item.reconciled ? '#4caf50' : '#ccc'};border-radius:6px;
+                            background:${item.reconciled ? '#4caf50' : '#fff'};color:${item.reconciled ? '#fff' : '#ccc'};
+                            font-size:16px;cursor:pointer;padding:0;line-height:1;display:inline-flex;align-items:center;justify-content:center;">
+                            ${item.reconciled ? '✓' : ''}
+                        </button>
+                    </td>
                     <td style="max-width:180px;word-break:break-word;white-space:normal;">${item.notes || '-'}</td>
                     <td style="font-weight:600;font-size:13px;${(() => { const b = getRunBal(item); return b === null ? '' : b >= 0 ? 'color:#1976d2' : 'color:#f44336'; })()}">
                         ${(() => { const b = getRunBal(item); return b === null ? '-' : formatMoney(b, getCurrency(item)); })()}
