@@ -582,7 +582,7 @@
         <div class="header" style="position:relative;">
             <h1>💰 财务管理系统 V4.3</h1>
             <p class="subtitle">Ken专用版 - 仓库/网店实体分账 & 内部结算 & 双币种 | 更新:2026-05-27</p>
-            <span id="app_version_badge" style="position:absolute;top:10px;right:14px;background:#1565c0;color:#fff;font-size:12px;font-weight:700;padding:3px 10px;border-radius:20px;letter-spacing:0.5px;opacity:0.85;">v2026.12.04-1</span>
+            <span id="app_version_badge" style="position:absolute;top:10px;right:14px;background:#1565c0;color:#fff;font-size:12px;font-weight:700;padding:3px 10px;border-radius:20px;letter-spacing:0.5px;opacity:0.85;">v2026.12.04-2</span>
         </div>
         
         <div class="tabs">
@@ -961,18 +961,18 @@
                             <input type="number" step="0.01" id="bank_amount" required>
                         </div>
                         <div class="form-group">
-                            <label>来源/去向 *</label>
-                            <input type="text" id="bank_source" required placeholder="平台提款/供应商货款/我的工资等">
+                            <label>对方户名 *</label>
+                            <input type="text" id="bank_source" required placeholder="收/付款对方名称，如：KING HOMES、TikTok、银行">
                         </div>
                         <div class="form-group" id="bank_supplier_group" style="display:none;">
-                            <label>关联供应商（选填，用于自动冲减欠款）</label>
-                            <select id="bank_related_supplier">
+                            <label>从供应商快速填入（选择后自动冲欠款）</label>
+                            <select id="bank_related_supplier" onchange="onBankSupplierSelect()">
                                 <option value="">不关联供应商</option>
                             </select>
                         </div>
                         <div class="form-group">
                             <label>备注</label>
-                            <input type="text" id="bank_notes" placeholder="备注信息">
+                            <input type="text" id="bank_notes" placeholder="摘要：这笔款项的原因，如：第3批货款、平台提款、工资">
                         </div>
                     </div>
                     <div class="btn-group">
@@ -4009,6 +4009,14 @@
             }
         }
 
+        function onBankSupplierSelect() {
+            const sel = document.getElementById('bank_related_supplier');
+            const sourceInput = document.getElementById('bank_source');
+            if (sel && sourceInput && sel.value) {
+                sourceInput.value = sel.value;
+            }
+        }
+
         function onBankBusinessTypeChange() {
             const btype = document.getElementById('bank_business_type').value;
             const prepayClientGroup = document.getElementById('bank_prepay_client_group');
@@ -5811,10 +5819,10 @@
                 
                 const rows = [
                     [title],
-                    ['日期', '摘要', '对方单位/收款人', '收入', '支出', '余额', '归属', '用途说明']
+                    ['日期', '摘要', '对方单位/收款人', '收入', '支出', '余额', '归属']
                 ];
                 let bal = 0;
-                
+
                 // 4) 插入期初结转行（仅在有日期筛选且结转不为0时）
                 if (hasDateFilter && carryForward !== 0) {
                     bal = carryForward;
@@ -5825,26 +5833,18 @@
                         carryForward > 0 ? carryForward : '',
                         carryForward < 0 ? Math.abs(carryForward) : '',
                         bal,
-                        '',
                         ''
                     ]);
                 }
-                
+
                 // 5) 逐行写入区间内明细
+                // 摘要 = 备注（原因/用途），对方单位 = 对方户名（source）
                 sorted.forEach(item => {
                     let income = 0, outcome = 0;
                     let summary = '';
-                    let counterparty = '';
+                    let counterparty = item.source || '';
                     const entity = getEntity(item) || '';
-                    // 用途说明：支票兑现的记录从支票数据取备注
-                    let purposeNote = item.notes || '';
-                    const checkNoteMatch = purposeNote.match(/支票(.+?)到期自动兑现/);
-                    if (checkNoteMatch) {
-                        const matchedCheckNo = checkNoteMatch[1];
-                        const matchedCheck = checks.find(c => String(c.checkNumber) === matchedCheckNo);
-                        purposeNote = matchedCheck && matchedCheck.notes ? matchedCheck.notes : '';
-                    }
-                    
+
                     if (item.type === '余额' || item.type === '上期余额') {
                         income = item.amount;
                         summary = '期初余额';
@@ -5852,35 +5852,33 @@
                     } else if (item.type === '收入' || item.type === '从银行提取') {
                         income = item.amount;
                         if (isCash) {
-                            summary = item.category || item.source || '收入';
+                            summary = item.notes || item.category || item.source || '收入';
                         } else {
-                            summary = item.source || '收入';
+                            summary = item.notes || item.source || '收入';
                         }
-                        counterparty = item.source || '';
                     } else if (item.type === '支出') {
                         outcome = item.amount;
-                        
                         const checkMatch = (item.notes || '').match(/支票(.+?)到期自动兑现/);
                         if (checkMatch) {
                             const checkNo = checkMatch[1];
-                            summary = '支票' + checkNo + '兑现';
-                            counterparty = item.source || '';
+                            // 支票兑现：摘要写明支票号；备注从支票主表取
+                            const matchedCheck = checks.find(c => String(c.checkNumber) === checkNo);
+                            summary = '支票' + checkNo + '兑现' + (matchedCheck && matchedCheck.notes ? '：' + matchedCheck.notes : '');
                         } else {
                             if (isCash) {
-                                summary = item.category || item.source || '支出';
+                                summary = item.notes || item.category || item.source || '支出';
                             } else {
-                                summary = item.source || '支出';
+                                summary = item.notes || item.source || '支出';
                             }
-                            counterparty = item.source || '';
                         }
                     } else if (item.type === '转出至备用金') {
                         outcome = item.amount;
-                        summary = '转出至备用金';
+                        summary = item.notes || '转出至备用金';
                         counterparty = '备用金账户';
                     }
-                    
+
                     bal += income - outcome;
-                    
+
                     rows.push([
                         item.date,
                         summary,
@@ -5888,14 +5886,13 @@
                         income || '',
                         outcome || '',
                         Math.round(bal * 100) / 100,
-                        entity,
-                        purposeNote
+                        entity
                     ]);
                 });
-                
+
                 // 6) 合计行（只统计本期明细，不含期初结转）
                 rows.push([]);
-                rows.push(['', '', '', '本期收入', '本期支出', '期末余额', '', '']);
+                rows.push(['', '', '', '本期收入', '本期支出', '期末余额', '']);
                 const totalIn = sorted.reduce((s, item) => {
                     if (['余额','上期余额','收入','从银行提取'].includes(item.type)) return s + Number(item.amount);
                     return s;
@@ -5905,13 +5902,12 @@
                     return s;
                 }, 0);
                 rows.push([
-                    '', 
-                    hasDateFilter ? `(期初结转: ${carryForward})` : '', 
-                    '', 
-                    totalIn, 
-                    totalOut, 
-                    Math.round(bal * 100) / 100, 
-                    '', 
+                    '',
+                    hasDateFilter ? `(期初结转: ${carryForward})` : '',
+                    '',
+                    totalIn,
+                    totalOut,
+                    Math.round(bal * 100) / 100,
                     ''
                 ]);
                 
