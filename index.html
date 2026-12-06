@@ -582,7 +582,7 @@
         <div class="header" style="position:relative;">
             <h1>💰 财务管理系统 V4.3</h1>
             <p class="subtitle">Ken专用版 - 仓库/网店实体分账 & 内部结算 & 双币种 | 更新:2026-05-27</p>
-            <span id="app_version_badge" style="position:absolute;top:10px;right:14px;background:#1565c0;color:#fff;font-size:12px;font-weight:700;padding:3px 10px;border-radius:20px;letter-spacing:0.5px;opacity:0.85;">v2026.12.05-1</span>
+            <span id="app_version_badge" style="position:absolute;top:10px;right:14px;background:#1565c0;color:#fff;font-size:12px;font-weight:700;padding:3px 10px;border-radius:20px;letter-spacing:0.5px;opacity:0.85;">v2026.12.06-1</span>
         </div>
         
         <div class="tabs">
@@ -2337,21 +2337,15 @@
                     e.preventDefault();
                 }
             }, { passive: false });
-            
-            refreshAll();
+
+            refreshCurrentTab();
         };
         
-        function switchTab(tabName) {
-            document.querySelectorAll('.tab').forEach(tab => tab.classList.remove('active'));
-            // 找对应按钮激活
-            document.querySelectorAll('.tab').forEach(tab => {
-                if (tab.getAttribute('onclick') === `switchTab('${tabName}')`) {
-                    tab.classList.add('active');
-                }
-            });
-            document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
-            document.getElementById(tabName).classList.add('active');
-            
+        // ── 当前激活 tab，供 refreshCurrentTab() 判断 ──
+        let _currentTab = 'dashboard';
+
+        // 只刷单个 tab 内容（不含 DOM tab 切换）
+        function _refreshTabContent(tabName) {
             switch(tabName) {
                 case 'dashboard':
                     refreshDashboard();
@@ -2366,8 +2360,8 @@
                     }
                     break;
                 case 'bank':
+                    refreshBankAccountUI(); // 账户卡片 + selects + stats
                     refreshBankTable();
-                    refreshBankStats();
                     break;
                 case 'cash':
                     refreshCashTable();
@@ -2397,25 +2391,57 @@
                 case 'checkWriter':
                     initCheckWriterExamples();
                     break;
-                case 'cashflow':
+                case 'cashflow': {
                     const todayCf = new Date().toISOString().split('T')[0];
                     const cfDateInput = document.getElementById('cf_date');
                     if (cfDateInput && !cfDateInput.value) cfDateInput.value = todayCf;
                     refreshCashflow();
+                    break;
+                }
+                case 'checks':
+                    refreshCheckTable();
+                    refreshCheckStats();
+                    renderCheckAlerts();
                     break;
                 case 'prepay':
                     refreshPrepay();
                     break;
             }
         }
-        
-        function saveData(key, data) {
-            localStorage.setItem(key, JSON.stringify(data));
+
+        // 只刷当前 tab，保存/删除时调用（代替 refreshAll）
+        function refreshCurrentTab() {
+            processDueChecks();
+            refreshAllSupplierDropdowns();
+            refreshBankAccountSelects();
+            _refreshTabContent(_currentTab);
+        }
+
+        function switchTab(tabName) {
+            _currentTab = tabName;
+            document.querySelectorAll('.tab').forEach(tab => tab.classList.remove('active'));
+            document.querySelectorAll('.tab').forEach(tab => {
+                if (tab.getAttribute('onclick') === `switchTab('${tabName}')`) {
+                    tab.classList.add('active');
+                }
+            });
+            document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
+            document.getElementById(tabName).classList.add('active');
+            _refreshTabContent(tabName);
         }
         
+        // ── 数据缓存层：同一刷新周期内每个 key 只 JSON.parse 一次 ──
+        const _dataCache = {};
+        function saveData(key, data) {
+            _dataCache[key] = data;
+            localStorage.setItem(key, JSON.stringify(data));
+        }
         function loadData(key) {
-            const data = localStorage.getItem(key);
-            return data ? JSON.parse(data) : [];
+            if (!_dataCache.hasOwnProperty(key)) {
+                const raw = localStorage.getItem(key);
+                _dataCache[key] = raw ? JSON.parse(raw) : [];
+            }
+            return _dataCache[key];
         }
         
         function deleteItem(key, id) {
@@ -2423,7 +2449,7 @@
             const data = loadData(key);
             const filtered = data.filter(item => item.id !== id);
             saveData(key, filtered);
-            refreshAll();
+            refreshCurrentTab();
         }
         
         function resetForm(formId) {
@@ -3689,7 +3715,7 @@
                 
                 saveData(STORAGE_KEYS.bank, bank);
                 resetBankForm();
-                refreshAll();
+                refreshCurrentTab();
                 showToast('✅ 内部结算已生成配对记录！');
                 return;
             }
@@ -3717,7 +3743,7 @@
                 localStorage.setItem('finance_exchange_rate', String(rate));
                 saveData(STORAGE_KEYS.bank, bank);
                 resetBankForm();
-                refreshAll();
+                refreshCurrentTab();
                 showToast('✅ 内部换汇已生成配对记录！');
                 return;
             }
@@ -3747,7 +3773,7 @@
                 bank.push({ id: pairId + 1, date, type: '收入', businessType: '自营', costCategory: '', currency: 'PHP', accountId: toAccId, entity, amount: received, source, relatedSupplier: '', notes: pairNote, settlementPairId: pairId });
                 saveData(STORAGE_KEYS.bank, bank);
                 resetBankForm();
-                refreshAll();
+                refreshCurrentTab();
                 showToast('✅ 账户间转账已记录！');
                 return;
             }
@@ -3773,7 +3799,7 @@
 
                 saveData(STORAGE_KEYS.bank, bank);
                 resetBankForm();
-                refreshAll();
+                refreshCurrentTab();
                 showToast('✅ 外部换汇已生成！');
                 return;
             }
@@ -3892,7 +3918,7 @@
 
             saveData(STORAGE_KEYS.bank, bank);
             resetBankForm();
-            refreshAll();
+            refreshCurrentTab();
             showToast('✅ 保存成功!');
         }
         
@@ -6296,7 +6322,7 @@
                     runDataMigration_v4_3();
                     refreshAllSupplierDropdowns();
                     
-                    refreshAll();
+                    refreshCurrentTab();
                     alert('✅ 导入成功!');
                 } catch (error) {
                     alert('❌ 导入失败:文件格式错误');
@@ -6323,7 +6349,7 @@
                 }
             });
             
-            refreshAll();
+            refreshCurrentTab();
             alert('✅ 数据已清空!');
         }
         
