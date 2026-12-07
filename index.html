@@ -582,7 +582,7 @@
         <div class="header" style="position:relative;">
             <h1>💰 财务管理系统 V4.3</h1>
             <p class="subtitle">Ken专用版 - 仓库/网店实体分账 & 内部结算 & 双币种 | 更新:2026-05-27</p>
-            <span id="app_version_badge" style="position:absolute;top:10px;right:14px;background:#1565c0;color:#fff;font-size:12px;font-weight:700;padding:3px 10px;border-radius:20px;letter-spacing:0.5px;opacity:0.85;">v2026.12.07-3</span>
+            <span id="app_version_badge" style="position:absolute;top:10px;right:14px;background:#1565c0;color:#fff;font-size:12px;font-weight:700;padding:3px 10px;border-radius:20px;letter-spacing:0.5px;opacity:0.85;">v2026.12.07-4</span>
         </div>
         
         <div class="tabs">
@@ -942,7 +942,7 @@
                         </div>
                         <div class="form-group" id="bank_prepay_client_group" style="display:none;">
                             <label>预充值客户 *</label>
-                            <select id="bank_prepay_client">
+                            <select id="bank_prepay_client" onchange="onBankPrepayClientChange()">
                                 <option value="">-- 选择客户 --</option>
                             </select>
                         </div>
@@ -961,7 +961,7 @@
                             <input type="number" step="0.01" id="bank_amount" required>
                         </div>
                         <div class="form-group">
-                            <label>对方户名 *</label>
+                            <label id="bank_source_label">对方户名 *</label>
                             <div style="position:relative;display:flex;align-items:center;">
                                 <input type="text" id="bank_source" required autocomplete="off" list="bank_source_datalist"
                                     placeholder="收/付款对方名称，如：KING HOMES、TikTok、银行"
@@ -974,7 +974,7 @@
                             <datalist id="bank_source_datalist"></datalist>
                         </div>
                         <div class="form-group">
-                            <label>备注</label>
+                            <label id="bank_notes_label">备注</label>
                             <input type="text" id="bank_notes" autocomplete="off" placeholder="摘要：这笔款项的原因，如：第3批货款、平台提款、工资">
                         </div>
                     </div>
@@ -3851,6 +3851,19 @@
                 if (!confirm(`⚠️ 菲币金额 ₱${amount.toLocaleString()} 小于100，是否选错币种？\n\n确认是菲币请点"确定"，选错了请点"取消"`)) return;
             }
             
+            // 客户预充值：先校验客户；对方户名留空时默认 = 客户名
+            const isPrepay = type === '收入' && businessType === '客户预充值';
+            const prepayClientId = isPrepay ? (document.getElementById('bank_prepay_client')?.value || '') : '';
+            if (isPrepay) {
+                const pClient = getPrepayClients().find(c => String(c.id) === String(prepayClientId));
+                if (!pClient) {
+                    alert('⚠️ 业务类型为「客户预充值」时，必须选择对应客户才能登记！');
+                    return;
+                }
+                const srcEl = document.getElementById('bank_source');
+                if (!srcEl.value.trim()) srcEl.value = pClient.name;
+            }
+
             // 第二层防护：CNY二次确认
             if (currency === 'CNY') {
                 if (!confirm(`⚠️ 确认这是一笔【人民币】记录？\n\n类型：${type}\n金额：¥${amount.toLocaleString()}\n来源：${document.getElementById('bank_source').value}`)) return;
@@ -3903,6 +3916,23 @@
                         updatedAt: Date.now()
                     };
                 }
+                // 同步关联的预充值流水（金额/日期/客户/币种/备注）
+                const pRecords = loadData(STORAGE_KEYS.prepayRecords);
+                const pIdx = pRecords.findIndex(r => String(r.bankRecordId) === String(editId));
+                if (isPrepay) {
+                    const synced = {
+                        date: formData.date, clientId: prepayClientId, type: '充值',
+                        amount: amount, currency: currency, notes: formData.notes || '',
+                        bankRecordId: parseInt(editId)
+                    };
+                    if (pIdx !== -1) pRecords[pIdx] = { ...pRecords[pIdx], ...synced };
+                    else pRecords.push({ id: Date.now() + 1, ...synced });
+                    saveData(STORAGE_KEYS.prepayRecords, pRecords);
+                } else if (pIdx !== -1) {
+                    // 业务类型改成了非预充值：关联的充值流水一并删除，避免客户余额虚高
+                    pRecords.splice(pIdx, 1);
+                    saveData(STORAGE_KEYS.prepayRecords, pRecords);
+                }
             } else {
                 // 新增模式 - 重复检测
                 const dupBank = bank.filter(b =>
@@ -3923,29 +3953,20 @@
                 };
                 bank.push(newItem);
 
-                // 客户预充值：自动创建预充值流水
-                if (businessType === '客户预充值') {
-                    const clientId = document.getElementById('bank_prepay_client')?.value;
-                    if (!clientId) {
-                        alert('⚠️ 业务类型为「客户预充值」时，必须选择对应客户才能登记！');
-                        bank.pop(); // 撤销刚刚 push 的记录
-                        saveData(STORAGE_KEYS.bank, bank);
-                        return;
-                    }
-                    if (clientId) {
-                        const records = loadData(STORAGE_KEYS.prepayRecords);
-                        records.push({
-                            id: Date.now() + 1,
-                            date: formData.date,
-                            clientId: clientId,
-                            type: '充值',
-                            amount: amount,
-                            currency: currency,
-                            notes: formData.source || '',
-                            bankRecordId: newItem.id
-                        });
-                        saveData(STORAGE_KEYS.prepayRecords, records);
-                    }
+                // 客户预充值：自动创建预充值流水（客户已在前面校验过）
+                if (isPrepay) {
+                    const records = loadData(STORAGE_KEYS.prepayRecords);
+                    records.push({
+                        id: Date.now() + 1,
+                        date: formData.date,
+                        clientId: prepayClientId,
+                        type: '充值',
+                        amount: amount,
+                        currency: currency,
+                        notes: formData.notes || '',
+                        bankRecordId: newItem.id
+                    });
+                    saveData(STORAGE_KEYS.prepayRecords, records);
                 }
             }
 
@@ -3955,6 +3976,23 @@
             showToast('✅ 保存成功!');
         }
         
+        // 删除银行记录：若关联了客户预充值流水，一并删除，避免客户余额虚高
+        function deleteBankRecord(id) {
+            const pRecords = loadData(STORAGE_KEYS.prepayRecords);
+            const linked = pRecords.filter(r => String(r.bankRecordId) === String(id));
+            let msg = '确定要删除这条记录吗?';
+            if (linked.length > 0) {
+                const cName = getPrepayClients().find(c => String(c.id) === String(linked[0].clientId))?.name || '客户';
+                msg += `\n\n⚠️ 这是一笔客户预充值，删除后【${cName}】的对应充值记录也会一起删除，客户余额会相应减少。`;
+            }
+            if (!confirm(msg)) return;
+            saveData(STORAGE_KEYS.bank, loadData(STORAGE_KEYS.bank).filter(b => b.id !== id));
+            if (linked.length > 0) {
+                saveData(STORAGE_KEYS.prepayRecords, pRecords.filter(r => String(r.bankRecordId) !== String(id)));
+            }
+            refreshCurrentTab();
+        }
+
         function resetBankForm() {
             resetForm('bankForm');
             document.getElementById('bank_edit_id').value = '';
@@ -3992,6 +4030,13 @@
             // relatedSupplier 在保存时由 bank_source 自动匹配，编辑时 bank_source 已还原，无需单独设置
             
             toggleBankBusinessType();
+            // 预充值记录：选回原来的客户
+            if (item.type === '收入' && item.businessType === '客户预充值') {
+                onBankBusinessTypeChange();
+                const linked = loadData(STORAGE_KEYS.prepayRecords).find(r => String(r.bankRecordId) === String(item.id));
+                const pSel = document.getElementById('bank_prepay_client');
+                if (pSel) pSel.value = linked ? String(linked.clientId) : '';
+            }
             document.getElementById('bankForm').scrollIntoView({ behavior: 'smooth' });
         }
         
@@ -4080,6 +4125,7 @@
                 costCategorySelect.required = false;
                 if (prepayClientGroup) prepayClientGroup.style.display = 'none';
             }
+            applyBankPrepayFieldMode();
         }
 
         function onBankBusinessTypeChange() {
@@ -4091,12 +4137,59 @@
                 // 填充客户列表
                 const clients = JSON.parse(localStorage.getItem(STORAGE_KEYS.prepayClients) || '[]');
                 const sel = document.getElementById('bank_prepay_client');
+                const prevVal = sel.value;
                 sel.innerHTML = '<option value="">-- 选择客户 --</option>';
                 clients.forEach(c => {
                     sel.innerHTML += `<option value="${c.id}">${c.name}（${c.currency}）</option>`;
                 });
+                if (prevVal) sel.value = prevVal;
             } else {
                 prepayClientGroup.style.display = 'none';
+            }
+            applyBankPrepayFieldMode();
+        }
+
+        // 是否处于「收入 + 客户预充值」模式
+        function isBankPrepayMode() {
+            const t = document.getElementById('bank_type')?.value;
+            const b = document.getElementById('bank_business_type')?.value;
+            return t === '收入' && b === '客户预充值';
+        }
+
+        // 预充值模式下：对方户名改为选填（默认=客户名），备注提示改为预充值说明
+        function applyBankPrepayFieldMode() {
+            const srcInput = document.getElementById('bank_source');
+            const srcLabel = document.getElementById('bank_source_label');
+            const notesInput = document.getElementById('bank_notes');
+            const notesLabel = document.getElementById('bank_notes_label');
+            if (!srcInput) return;
+            if (isBankPrepayMode()) {
+                srcInput.required = false;
+                if (srcLabel) srcLabel.textContent = '对方户名（默认=客户名，付款人不同时再改）';
+                srcInput.placeholder = '选客户后自动填；若老板用私人账户付款，改成流水上的付款人';
+                if (notesLabel) notesLabel.textContent = '备注（选填）';
+                if (notesInput) notesInput.placeholder = '不填自动记为「客户预充值」，如：3月货款预付';
+            } else {
+                srcInput.required = true;
+                if (srcLabel) srcLabel.textContent = '对方户名 *';
+                srcInput.placeholder = '收/付款对方名称，如：KING HOMES、TikTok、银行';
+                if (notesLabel) notesLabel.textContent = '备注';
+                if (notesInput) notesInput.placeholder = '摘要：这笔款项的原因，如：第3批货款、平台提款、工资';
+            }
+        }
+
+        // 选预充值客户 → 自动填对方户名（空的、或仍是上一次自动填的客户名时才覆盖，手动改过的不动）
+        function onBankPrepayClientChange() {
+            const sel = document.getElementById('bank_prepay_client');
+            const srcInput = document.getElementById('bank_source');
+            if (!sel || !srcInput) return;
+            const client = getPrepayClients().find(c => String(c.id) === String(sel.value));
+            const clientNames = getPrepayClients().map(c => c.name);
+            const cur = srcInput.value.trim();
+            if (client && (!cur || clientNames.includes(cur))) {
+                srcInput.value = client.name;
+                const clr = document.getElementById('bank_source_clear');
+                if (clr) clr.style.display = 'flex';
             }
         }
 
@@ -4282,7 +4375,7 @@
                     </td>
                     <td class="actions">
                         <button class="btn btn-warning btn-sm" onclick="editBank(${item.id})">编辑</button>
-                        <button class="btn btn-danger btn-sm" onclick="deleteItem('${STORAGE_KEYS.bank}', ${item.id})">删除</button>
+                        <button class="btn btn-danger btn-sm" onclick="deleteBankRecord(${item.id})">删除</button>
                     </td>
                 </tr>
             `;}).join('');
@@ -5916,6 +6009,9 @@
                         income = item.amount;
                         if (isCash) {
                             summary = item.notes || item.category || item.source || '收入';
+                        } else if (item.type === '收入' && item.businessType === '客户预充值') {
+                            // 预充值：摘要固定为「客户预充值」，对方单位列仍是对方户名，不再重复客户名
+                            summary = '客户预充值' + (item.notes ? '：' + item.notes : '');
                         } else {
                             summary = item.notes || item.source || '收入';
                         }
