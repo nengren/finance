@@ -582,7 +582,7 @@
         <div class="header" style="position:relative;">
             <h1>💰 财务管理系统 V4.3</h1>
             <p class="subtitle">Ken专用版 - 仓库/网店实体分账 & 内部结算 & 双币种 | 更新:2026-05-27</p>
-            <span id="app_version_badge" style="position:absolute;top:10px;right:14px;background:#1565c0;color:#fff;font-size:12px;font-weight:700;padding:3px 10px;border-radius:20px;letter-spacing:0.5px;opacity:0.85;">v2026.12.07-1</span>
+            <span id="app_version_badge" style="position:absolute;top:10px;right:14px;background:#1565c0;color:#fff;font-size:12px;font-weight:700;padding:3px 10px;border-radius:20px;letter-spacing:0.5px;opacity:0.85;">v2026.12.07-2</span>
         </div>
         
         <div class="tabs">
@@ -2438,8 +2438,21 @@
         // ── 数据缓存层：同一刷新周期内每个 key 只 JSON.parse 一次 ──
         const _dataCache = {};
         function saveData(key, data) {
-            _dataCache[key] = data;
             localStorage.setItem(key, JSON.stringify(data));
+            delete _dataCache[key]; // 写后立即作废缓存，防止多标签页读到旧数据
+            // 每日自动备份（当天第一次写时触发，只存一份当天快照）
+            try {
+                const today = new Date().toISOString().split('T')[0].replace(/-/g, '');
+                const backupKey = 'finance_backup_' + today;
+                if (!localStorage.getItem(backupKey)) {
+                    const snapshot = {};
+                    Object.values(STORAGE_KEYS).forEach(k => {
+                        const v = localStorage.getItem(k);
+                        if (v) snapshot[k] = v;
+                    });
+                    localStorage.setItem(backupKey, JSON.stringify(snapshot));
+                }
+            } catch(e) { /* 备份失败不影响主流程 */ }
         }
         function loadData(key) {
             if (!_dataCache.hasOwnProperty(key)) {
