@@ -582,7 +582,7 @@
         <div class="header" style="position:relative;">
             <h1>💰 财务管理系统 V4.3</h1>
             <p class="subtitle">Ken专用版 - 仓库/网店实体分账 & 内部结算 & 双币种 | 更新:2026-05-27</p>
-            <span id="app_version_badge" style="position:absolute;top:10px;right:14px;background:#1565c0;color:#fff;font-size:12px;font-weight:700;padding:3px 10px;border-radius:20px;letter-spacing:0.5px;opacity:0.85;">v2026.12.07-4</span>
+            <span id="app_version_badge" style="position:absolute;top:10px;right:14px;background:#1565c0;color:#fff;font-size:12px;font-weight:700;padding:3px 10px;border-radius:20px;letter-spacing:0.5px;opacity:0.85;">v2026.12.08-1</span>
         </div>
         
         <div class="tabs">
@@ -1791,6 +1791,16 @@
                         <input type="file" id="importFile" accept=".json" style="display:none;" onchange="importBackup(event)">
                     </div>
                 </div>
+
+                <div class="dashboard-section">
+                    <h3>⏪ 从自动备份恢复 Restore from auto-backup</h3>
+                    <p style="margin-bottom: 15px; color: #666;">
+                        系统每小时自动备份一次（该小时内第一次保存数据时拍下当时的全部数据），保留最近 48 小时。<br>
+                        刚刚登记错/删错 → 直接按右下角「↩ 撤销」；刷新过页面、或者几小时后才发现 → 在这里恢复到出错前的那一份。<br>
+                        看「银行记录/备用金记录」条数和「现在」对比，可以帮你判断该选哪一份。
+                    </p>
+                    <div id="autoBackupList"></div>
+                </div>
                 
                 <div class="dashboard-section">
                     <h3>数据管理</h3>
@@ -2351,6 +2361,7 @@
             });
 
             refreshCurrentTab();
+            initUndoRedo(); // 撤销/重做：放在初始化和数据迁移之后，迁移写入不算用户操作
         };
 
         // ── 当前激活 tab，供 refreshCurrentTab() 判断 ──
@@ -2395,6 +2406,7 @@
                     break;
                 case 'export':
                     refreshDataStats();
+                    renderAutoBackupList();
                     if (!document.getElementById('export_start_date').value) setExportRange('thisMonth');
                     break;
                 case 'overview':
@@ -2442,8 +2454,263 @@
             _refreshTabContent(tabName);
         }
         
+        // ========== 撤销 / 重做 (Undo / Redo) START ==========
+        // 原理：每次写入业务数据前，记下该 key「改之前」的原始字符串；
+        // 同一次点击（同一轮 JS 执行）里的所有写入合并成一步。
+        // 撤销记录只存在内存：刷新页面即清空（不占 localStorage 空间）。
+        const UNDO_MAX = 50;
+        let _undoStack = [], _redoStack = [], _undoPending = null;
+        let _undoSuspended = 0;      // >0 时不记录（系统自动写入、撤销/重做本身）
+        let _undoReady = false;      // 页面初始化（数据迁移）完成后才开始记录
+
+        const UNDO_KEY_LABELS = {
+            finance_suppliers: '供应商供货记录', finance_bank: '银行记录', finance_cash: '备用金记录',
+            finance_inventory: '库存记录', finance_categories: '分类', finance_sku: 'SKU',
+            finance_supplier_mgmt: '供应商', finance_checks: '支票', finance_cash_check: '备用金核对',
+            finance_bank_accounts: '银行账户', finance_cashflow: '现金流记录',
+            finance_cashflow_weekly: '每周固定款项', finance_cashflow_weekly_excl: '每周固定款项(删除单次)',
+            finance_cashflow_weekly_ovr: '每周固定款项(修改单次)',
+            finance_prepay_clients: '预充值客户', finance_prepay_records: '预充值流水'
+        };
+
+        function undoCapture(key) {
+            if (!_undoReady || _undoSuspended > 0) return;
+            if (!Object.values(STORAGE_KEYS).includes(key)) return;
+            if (!_undoPending) {
+                _undoPending = { before: {}, ts: Date.now() };
+                setTimeout(undoCommit, 0);
+            }
+            if (!(key in _undoPending.before)) _undoPending.before[key] = localStorage.getItem(key);
+        }
+
+        function undoCommit() {
+            const p = _undoPending;
+            _undoPending = null;
+            if (!p) return;
+            const after = {};
+            let changed = false;
+            Object.keys(p.before).forEach(k => {
+                after[k] = localStorage.getItem(k);
+                if (after[k] !== p.before[k]) changed = true;
+            });
+            if (!changed) return;
+            p.after = after;
+            p.label = undoDescribe(p.before, after);
+            _undoStack.push(p);
+            if (_undoStack.length > UNDO_MAX) _undoStack.shift();
+            _redoStack = [];
+            updateUndoButtons();
+        }
+
+        // 一条记录的简短描述：日期 金额 对方/名称
+        function _undoBrief(r) {
+            if (!r || typeof r !== 'object') return '';
+            const parts = [];
+            if (r.date) parts.push(r.date);
+            if (r.amount !== undefined && r.amount !== '') {
+                const sym = r.currency === 'CNY' ? '¥' : '₱';
+                parts.push(sym + Number(r.amount).toLocaleString());
+            }
+            const name = r.source || r.name || r.desc || r.supplier || r.category || r.notes || '';
+            if (name) parts.push(String(name).slice(0, 20));
+            return parts.join(' ');
+        }
+
+        function undoDescribe(before, after) {
+            const out = [];
+            Object.keys(before).forEach(k => {
+                if (before[k] === after[k]) return;
+                const label = UNDO_KEY_LABELS[k] || k;
+                let a = [], b = [];
+                try { a = JSON.parse(before[k] || '[]'); b = JSON.parse(after[k] || '[]'); } catch (e) {}
+                if (!Array.isArray(a) || !Array.isArray(b) || !(a.concat(b)).every(x => x && typeof x === 'object' && 'id' in x)) {
+                    out.push('修改' + label);
+                    return;
+                }
+                const mapA = new Map(a.map(x => [String(x.id), x]));
+                const mapB = new Map(b.map(x => [String(x.id), x]));
+                const added = b.filter(x => !mapA.has(String(x.id)));
+                const removed = a.filter(x => !mapB.has(String(x.id)));
+                const modified = b.filter(x => mapA.has(String(x.id)) && JSON.stringify(mapA.get(String(x.id))) !== JSON.stringify(x));
+                const fmt = (verb, list) => {
+                    if (list.length === 0) return;
+                    out.push(list.length === 1
+                        ? `${verb}1条${label}（${_undoBrief(list[0])}）`
+                        : `${verb}${list.length}条${label}`);
+                };
+                fmt('新增', added); fmt('删除', removed); fmt('修改', modified);
+                if (!added.length && !removed.length && !modified.length) out.push('调整' + label);
+            });
+            return out.join('；') || '修改数据';
+        }
+
+        function _undoApply(snap) {
+            _undoSuspended++;
+            try {
+                Object.keys(snap).forEach(k => {
+                    if (snap[k] === null) localStorage.removeItem(k);
+                    else localStorage.setItem(k, snap[k]);
+                });
+            } finally { _undoSuspended--; }
+        }
+
+        function undoAction() {
+            undoCommit(); // 先把未提交的一步落定
+            const step = _undoStack.pop();
+            if (!step) { showToast('没有可以撤销的操作 / Nothing to undo'); return; }
+            _undoApply(step.before);
+            _redoStack.push(step);
+            _undoSuspended++;
+            try { refreshCurrentTab(); } finally { _undoSuspended--; }
+            updateUndoButtons();
+            showToast('↩ 已撤销：' + step.label);
+        }
+
+        function redoAction() {
+            undoCommit();
+            const step = _redoStack.pop();
+            if (!step) { showToast('没有可以重做的操作 / Nothing to redo'); return; }
+            _undoApply(step.after);
+            _undoStack.push(step);
+            _undoSuspended++;
+            try { refreshCurrentTab(); } finally { _undoSuspended--; }
+            updateUndoButtons();
+            showToast('↪ 已重做：' + step.label);
+        }
+
+        function undoClearAll(reason) {
+            _undoPending = null; _undoStack = []; _redoStack = [];
+            updateUndoButtons();
+            if (reason) showToast(reason);
+        }
+
+        function updateUndoButtons() {
+            const u = document.getElementById('undo_btn'), r = document.getElementById('redo_btn');
+            if (!u || !r) return;
+            const lu = _undoStack[_undoStack.length - 1], lr = _redoStack[_redoStack.length - 1];
+            u.disabled = !lu; r.disabled = !lr;
+            u.title = lu ? '撤销：' + lu.label + '（Ctrl/⌘+Z）' : '没有可以撤销的操作';
+            r.title = lr ? '重做：' + lr.label + '（Ctrl/⌘+Shift+Z）' : '没有可以重做的操作';
+            u.textContent = '↩ 撤销 Undo' + (_undoStack.length ? ` (${_undoStack.length})` : '');
+            r.textContent = '↪ 重做 Redo' + (_redoStack.length ? ` (${_redoStack.length})` : '');
+        }
+
+        function initUndoRedo() {
+            const bar = document.createElement('div');
+            bar.id = 'undo_bar';
+            bar.style.cssText = 'position:fixed;right:18px;bottom:18px;z-index:9998;display:flex;gap:8px;';
+            const btnCss = 'padding:10px 16px;border:none;border-radius:22px;font-size:14px;font-weight:600;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,0.25);background:#1565c0;color:#fff;';
+            bar.innerHTML = `<button id="undo_btn" type="button" onclick="undoAction()" style="${btnCss}"></button>
+                             <button id="redo_btn" type="button" onclick="redoAction()" style="${btnCss}"></button>`;
+            document.body.appendChild(bar);
+            const st = document.createElement('style');
+            st.textContent = '#undo_bar button:disabled{background:#b0bec5 !important;cursor:not-allowed;box-shadow:none;}';
+            document.head.appendChild(st);
+            updateUndoButtons();
+
+            // 快捷键：光标在输入框里时，保留输入框自带的撤销
+            document.addEventListener('keydown', function (e) {
+                if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+                const k = e.key.toLowerCase();
+                if (k !== 'z' && k !== 'y') return;
+                const t = e.target;
+                if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
+                e.preventDefault();
+                if (k === 'y' || e.shiftKey) redoAction(); else undoAction();
+            });
+
+            // 系统自动兑现到期支票：不算用户的一步
+            const _origProcessDueChecks = processDueChecks;
+            processDueChecks = function () {
+                _undoSuspended++;
+                try { return _origProcessDueChecks.apply(this, arguments); }
+                finally { _undoSuspended--; }
+            };
+
+            // 其他标签页改了数据：本页撤销记录作废，避免覆盖对方的修改
+            window.addEventListener('storage', function (e) {
+                if (e.key && e.key.startsWith('finance_') && !e.key.startsWith('finance_backup_')
+                    && (_undoStack.length || _redoStack.length)) {
+                    undoClearAll('⚠️ 另一个标签页修改了数据，本页撤销记录已清空');
+                }
+            });
+
+            _undoReady = true;
+        }
+        // ========== 撤销 / 重做 (Undo / Redo) END ==========
+
+        // ========== 从自动备份恢复 START ==========
+        function _listAutoBackups() {
+            return Object.keys(localStorage)
+                .filter(k => /^finance_backup_\d{8}h\d{2}$/.test(k))
+                .sort().reverse();
+        }
+
+        function _backupKeyLabel(k) {
+            const s = k.replace('finance_backup_', '');
+            return `${+s.slice(4,6)}月${+s.slice(6,8)}日 ${s.slice(9,11)}:00–${s.slice(9,11)}:59`;
+        }
+
+        function renderAutoBackupList() {
+            const el = document.getElementById('autoBackupList');
+            if (!el) return;
+            const keys = _listAutoBackups();
+            if (keys.length === 0) {
+                el.innerHTML = '<p style="color:#999;">暂无自动备份（下一次保存数据时会自动生成）</p>';
+                return;
+            }
+            const cnt = (snap, k) => { try { const v = JSON.parse(snap[k] || '[]'); return Array.isArray(v) ? v.length : 0; } catch (e) { return 0; } };
+            const rows = keys.map(k => {
+                let snap = {};
+                try { snap = JSON.parse(localStorage.getItem(k) || '{}'); } catch (e) {}
+                return `<tr>
+                    <td style="padding:6px 10px;">${_backupKeyLabel(k)}</td>
+                    <td style="padding:6px 10px;text-align:right;">${cnt(snap, STORAGE_KEYS.bank)}</td>
+                    <td style="padding:6px 10px;text-align:right;">${cnt(snap, STORAGE_KEYS.cash)}</td>
+                    <td style="padding:6px 10px;text-align:right;">${cnt(snap, STORAGE_KEYS.suppliers)}</td>
+                    <td style="padding:6px 10px;"><button class="btn btn-secondary btn-sm" onclick="restoreAutoBackup('${k}')">⏪ 恢复到这里 Restore</button></td>
+                </tr>`;
+            }).join('');
+            const cur = (k) => loadData(k).length;
+            el.innerHTML = `<table style="border-collapse:collapse;width:100%;max-width:760px;">
+                <thead><tr style="background:#f1f3f5;">
+                    <th style="padding:6px 10px;text-align:left;">备份时间 Time</th>
+                    <th style="padding:6px 10px;text-align:right;">银行记录</th>
+                    <th style="padding:6px 10px;text-align:right;">备用金记录</th>
+                    <th style="padding:6px 10px;text-align:right;">供应商供货</th>
+                    <th></th></tr></thead>
+                <tbody>
+                <tr style="background:#e8f5e9;"><td style="padding:6px 10px;"><b>现在 Now（对比用）</b></td>
+                    <td style="padding:6px 10px;text-align:right;"><b>${cur(STORAGE_KEYS.bank)}</b></td>
+                    <td style="padding:6px 10px;text-align:right;"><b>${cur(STORAGE_KEYS.cash)}</b></td>
+                    <td style="padding:6px 10px;text-align:right;"><b>${cur(STORAGE_KEYS.suppliers)}</b></td><td></td></tr>
+                ${rows}</tbody></table>`;
+        }
+
+        function restoreAutoBackup(backupKey) {
+            let snap;
+            try { snap = JSON.parse(localStorage.getItem(backupKey) || 'null'); } catch (e) { snap = null; }
+            if (!snap || typeof snap !== 'object') { alert('⚠️ 这份备份读取失败，无法恢复'); return; }
+            if (!confirm(`⏪ 确认把全部数据恢复到【${_backupKeyLabel(backupKey)}】这一份自动备份？\n\n这之后登记/修改的数据都会被替换掉。\n\n恢复后如果发现不对，可以马上按右下角「↩ 撤销」退回现在的状态（刷新页面前有效）。`)) return;
+            undoCommit();
+            const topBefore = _undoStack[_undoStack.length - 1];
+            Object.values(STORAGE_KEYS).forEach(k => undoCapture(k));
+            Object.values(STORAGE_KEYS).forEach(k => {
+                if (k in snap) localStorage.setItem(k, snap[k]);
+                else localStorage.removeItem(k);
+            });
+            undoCommit();
+            // 覆盖自动生成的描述，写清楚是恢复备份
+            const last = _undoStack[_undoStack.length - 1];
+            if (last && last !== topBefore) { last.label = '从自动备份恢复（' + _backupKeyLabel(backupKey) + '）'; updateUndoButtons(); }
+            refreshCurrentTab();
+            showToast('✅ 已恢复到 ' + _backupKeyLabel(backupKey));
+        }
+        // ========== 从自动备份恢复 END ==========
+
         // ── 数据读写（无缓存，每次直接读 localStorage，彻底消除多标签页数据竞争）──
         function saveData(key, data) {
+            undoCapture(key);
             localStorage.setItem(key, JSON.stringify(data));
             // 每小时自动备份一次，保留最近 48 小时
             try {
@@ -2528,9 +2795,11 @@
             return JSON.parse(localStorage.getItem(STORAGE_KEYS.prepayRecords) || '[]');
         }
         function savePrepayClients(list) {
+            undoCapture(STORAGE_KEYS.prepayClients);
             localStorage.setItem(STORAGE_KEYS.prepayClients, JSON.stringify(list));
         }
         function savePrepayRecordsData(list) {
+            undoCapture(STORAGE_KEYS.prepayRecords);
             localStorage.setItem(STORAGE_KEYS.prepayRecords, JSON.stringify(list));
         }
 
@@ -7608,6 +7877,7 @@
             const newDesc = prompt(`修改描述（当前：${curDesc}）：`, curDesc);
             if (newDesc === null) return;
             ovrs[ovrId] = { amount: newAmt, desc: (newDesc.trim() || curDesc) };
+            undoCapture(ovrKey);
             localStorage.setItem(ovrKey, JSON.stringify(ovrs));
             refreshCashflow();
         }
@@ -7621,6 +7891,7 @@
             const excls = JSON.parse(localStorage.getItem(exclKey) || '[]');
             const exclId = id + '_' + dateStr;
             if (!excls.includes(exclId)) excls.push(exclId);
+            undoCapture(exclKey);
             localStorage.setItem(exclKey, JSON.stringify(excls));
             refreshCashflow();
         }
