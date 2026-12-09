@@ -582,7 +582,7 @@
         <div class="header" style="position:relative;">
             <h1>💰 财务管理系统 V4.3</h1>
             <p class="subtitle">Ken专用版 - 仓库/网店实体分账 & 内部结算 & 双币种 | 更新:2026-05-27</p>
-            <span id="app_version_badge" style="position:absolute;top:10px;right:14px;background:#1565c0;color:#fff;font-size:12px;font-weight:700;padding:3px 10px;border-radius:20px;letter-spacing:0.5px;opacity:0.85;">v2026.12.08-1</span>
+            <span id="app_version_badge" style="position:absolute;top:10px;right:14px;background:#1565c0;color:#fff;font-size:12px;font-weight:700;padding:3px 10px;border-radius:20px;letter-spacing:0.5px;opacity:0.85;">v2026.12.09-1</span>
         </div>
         
         <div class="tabs">
@@ -3090,7 +3090,9 @@
 
         function formatMoney(amount, currency) {
             const symbol = currency === 'CNY' ? ' ¥' : ' ₱';
-            return parseFloat(amount || 0).toLocaleString('en-US', {
+            let v = parseFloat(amount || 0);
+            if (Math.abs(v) < 0.005) v = 0; // 避免小数误差显示成 -0
+            return v.toLocaleString('en-US', {
                 minimumFractionDigits: 0,
                 maximumFractionDigits: 2
             }) + symbol;
@@ -3792,6 +3794,53 @@
         function getBankAccounts() {
             return loadData(STORAGE_KEYS.bankAccounts);
         }
+
+        // ── 账户停用（隐藏）：只打 hidden 标记，账户和流水一条不删；导出/合计照常包含 ──
+        // 仅用于「登记时可选的账户」（表单/转账/换汇/支票下拉、余额统计的按账户卡片）
+        function getActiveBankAccounts() {
+            return getBankAccounts().filter(a => !a.hidden);
+        }
+        function isBankAccountHidden(accId) {
+            if (!accId) return false;
+            const a = getBankAccounts().find(x => String(x.id) === String(accId));
+            return !!(a && a.hidden);
+        }
+        // 单个账户余额（与银行余额统计口径一致：排除内部结算）
+        function calcBankAccountBalanceById(accId) {
+            const items = loadData(STORAGE_KEYS.bank).filter(b => String(b.accountId) === String(accId) && !b.internalSettlement);
+            const sumT = (type) => items.filter(b => b.type === type).reduce((s, b) => s + Number(b.amount), 0);
+            const v = sumT('余额') + sumT('收入') - sumT('支出') - sumT('转出至备用金');
+            return Math.abs(v) < 0.005 ? 0 : v;
+        }
+        let _showHiddenBankAccounts = false;
+        function toggleHiddenBankAccountList() {
+            _showHiddenBankAccounts = !_showHiddenBankAccounts;
+            refreshBankAccountUI();
+        }
+        function setBankAccountHidden(id, hide) {
+            const accounts = getBankAccounts();
+            const a = accounts.find(x => String(x.id) === String(id));
+            if (!a) return;
+            if (hide) {
+                const bal = calcBankAccountBalanceById(id);
+                if (bal !== 0) {
+                    alert(`⚠️ 「${a.name}」还有余额 ${formatMoney(bal, a.currency)}，不能停用。\n\n请先把钱转出、余额为 0 后再停用。`);
+                    return;
+                }
+                const pendingChecks = loadData(STORAGE_KEYS.checks).filter(c => c.status === 'pending' && String(c.bankAccountId) === String(id));
+                if (pendingChecks.length > 0) {
+                    alert(`⚠️ 「${a.name}」还有 ${pendingChecks.length} 张未兑现的支票，不能停用。\n\n等支票兑现或作废后再停用。`);
+                    return;
+                }
+                if (!confirm(`确认停用「${a.name}」？\n\n✅ 历史记录全部保留，导出报表照常包含这个账户\n✅ 只是登记时的下拉框里不再出现它\n✅ 随时可以在「已停用账户」里重新启用`)) return;
+                a.hidden = true;
+            } else {
+                delete a.hidden;
+            }
+            saveData(STORAGE_KEYS.bankAccounts, accounts);
+            refreshBankAccountUI();
+            showToast(hide ? `已停用：${a.name}` : `已启用：${a.name}`);
+        }
         
         function saveBankAccount() {
             const name = document.getElementById('bacc_name').value.trim();
@@ -3850,11 +3899,23 @@
                 if (accounts.length === 0) {
                     listEl.innerHTML = '<span style="color:#999;font-size:13px;">暂无账户，请先新增</span>';
                 } else {
-                    listEl.innerHTML = accounts.map(a => {
+                    const activeAccs = accounts.filter(a => !a.hidden);
+                    const hiddenAccs = accounts.filter(a => a.hidden);
+                    const cardHtml = (a, isHidden) => {
                         const isCNY = a.currency === 'CNY';
                         const bg = isCNY ? '#ffebee' : '#e8f5e9';
                         const col = isCNY ? '#e53935' : '#2e7d32';
                         const flag = isCNY ? '🇨🇳' : '🇵🇭';
+                        if (isHidden) {
+                            return `<div style="background:#eceff1;border-radius:8px;padding:10px 14px;display:flex;align-items:center;gap:10px;min-width:180px;opacity:0.85;">
+                            <span style="font-size:20px;filter:grayscale(1);">${flag}</span>
+                            <div style="flex:1;">
+                                <div style="font-weight:700;color:#78909c;font-size:14px;">${a.name} <span style="font-size:11px;font-weight:400;">（已停用）</span></div>
+                                <div style="font-size:12px;color:#999;">${a.currency}${a.notes ? ' · ' + a.notes : ''}</div>
+                            </div>
+                            <button onclick="setBankAccountHidden(${a.id}, false)" style="padding:4px 10px;font-size:12px;background:#43a047;color:#fff;border:none;border-radius:4px;cursor:pointer;">启用</button>
+                        </div>`;
+                        }
                         return `<div style="background:${bg};border-radius:8px;padding:10px 14px;display:flex;align-items:center;gap:10px;min-width:180px;">
                             <span style="font-size:20px;">${flag}</span>
                             <div style="flex:1;">
@@ -3863,10 +3924,20 @@
                             </div>
                             <div style="display:flex;flex-direction:column;gap:4px;">
                                 <button onclick="editBankAccount(${a.id})" style="padding:2px 8px;font-size:11px;background:#fff;border:1px solid #ccc;border-radius:4px;cursor:pointer;">编辑</button>
+                                <button onclick="setBankAccountHidden(${a.id}, true)" style="padding:2px 8px;font-size:11px;background:#fff;border:1px solid #cfd8dc;color:#607d8b;border-radius:4px;cursor:pointer;">停用</button>
                                 <button onclick="deleteBankAccount(${a.id})" style="padding:2px 8px;font-size:11px;background:#fff;border:1px solid #ffcdd2;color:#e53935;border-radius:4px;cursor:pointer;">删除</button>
                             </div>
                         </div>`;
-                    }).join('');
+                    };
+                    let html = activeAccs.map(a => cardHtml(a, false)).join('');
+                    if (hiddenAccs.length > 0) {
+                        html += `<div style="flex-basis:100%;margin-top:4px;">
+                            <span onclick="toggleHiddenBankAccountList()" style="cursor:pointer;color:#78909c;font-size:13px;user-select:none;">
+                                ${_showHiddenBankAccounts ? '▾' : '▸'} 已停用 ${hiddenAccs.length} 个账户（历史记录和导出照常保留）${_showHiddenBankAccounts ? '' : '— 点击展开'}
+                            </span></div>`;
+                        if (_showHiddenBankAccounts) html += hiddenAccs.map(a => cardHtml(a, true)).join('');
+                    }
+                    listEl.innerHTML = html;
                 }
             }
             // 刷新交易表单账户下拉
@@ -3875,15 +3946,16 @@
             const filterSel = document.getElementById('bank_filter_account');
             if (filterSel) {
                 const cur = filterSel.value;
+                const ordered = accounts.filter(a => !a.hidden).concat(accounts.filter(a => a.hidden));
                 filterSel.innerHTML = '<option value="">全部账户</option>' +
-                    accounts.map(a => `<option value="${a.id}" ${String(a.id) === cur ? 'selected' : ''}>${a.name} (${a.currency})</option>`).join('');
+                    ordered.map(a => `<option value="${a.id}" ${String(a.id) === cur ? 'selected' : ''}>${a.name} (${a.currency})${a.hidden ? '（已停用）' : ''}</option>`).join('');
             }
             // 刷新统计
             refreshBankStats();
         }
         
         function refreshBankAccountSelects() {
-            const accounts = getBankAccounts();
+            const accounts = getActiveBankAccounts(); // 停用的账户不出现在登记下拉里
             // 主账户下拉
             const sel = document.getElementById('bank_account_id');
             if (sel) {
@@ -4276,6 +4348,11 @@
             const bank = loadData(STORAGE_KEYS.bank);
             const item = bank.find(b => b.id === id);
             if (!item) return;
+            if (isBankAccountHidden(item.accountId)) {
+                const accName = getBankAccounts().find(a => String(a.id) === String(item.accountId))?.name || '';
+                alert(`⚠️ 这条记录属于已停用的账户「${accName}」。\n\n如需修改，请先在上方「我的银行账户 → 已停用账户」里把它启用。`);
+                return;
+            }
             
             document.getElementById('bank_edit_id').value = item.id;
             document.getElementById('bank_date').value = item.date;
@@ -4688,8 +4765,9 @@
             const cnyWarehouse = entityBal(cnyAll,'仓库',false);
             const cnyShop      = entityBal(cnyAll,'网店',false);
 
-            const phpAccounts = accounts.filter(a => a.currency === 'PHP');
-            const cnyAccounts = accounts.filter(a => a.currency === 'CNY');
+            // 停用账户不显示「按账户」卡片；菲币/人民币合计、按归属、收支仍包含其历史
+            const phpAccounts = accounts.filter(a => a.currency === 'PHP' && !a.hidden);
+            const cnyAccounts = accounts.filter(a => a.currency === 'CNY' && !a.hidden);
 
             // 颜色方案：直接用 Dashboard 已有 class，干净不刺眼
             // 按账户：blue（天蓝）
@@ -7214,6 +7292,11 @@
             const checks = loadData(STORAGE_KEYS.checks);
             const check = checks.find(c => c.id === id);
             if (!check) return;
+            if (isBankAccountHidden(check.bankAccountId)) {
+                const accName = getBankAccounts().find(a => String(a.id) === String(check.bankAccountId))?.name || '';
+                alert(`⚠️ 这张支票属于已停用的账户「${accName}」。\n\n如需修改，请先到「银行账户」页把它启用。`);
+                return;
+            }
             
             if (check.status !== 'pending') {
                 const statusLabel = {'cashed':'已兑现','void':'作废','bounced':'跳票'}[check.status] || check.status;
