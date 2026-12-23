@@ -581,7 +581,7 @@
         <div class="header" style="position:relative;">
             <h1>💰 财务管理系统 V4.3</h1>
             <p class="subtitle">Ken专用版 - 仓库/网店实体分账 & 内部结算 & 双币种 | 更新:2026-05-27</p>
-            <span id="app_version_badge" style="position:absolute;top:10px;right:14px;background:#1565c0;color:#fff;font-size:12px;font-weight:700;padding:3px 10px;border-radius:20px;letter-spacing:0.5px;opacity:0.85;">v2026.12.23-3</span>
+            <span id="app_version_badge" style="position:absolute;top:10px;right:14px;background:#1565c0;color:#fff;font-size:12px;font-weight:700;padding:3px 10px;border-radius:20px;letter-spacing:0.5px;opacity:0.85;">v2026.12.23-4</span>
         </div>
         
         <div class="tabs">
@@ -1801,6 +1801,16 @@
                     </p>
                     <div id="autoBackupList"></div>
                 </div>
+
+                <div class="dashboard-section">
+                    <h3>🗄️ 长期备份（每日 / 月末） Long-term backups</h3>
+                    <p style="margin-bottom: 15px; color: #666; line-height:1.7;">
+                        每天第一次打开或保存时自动存一份完整数据：<b>最近 90 天每天一份</b>，更早的<b>每月保留月末一份</b>，最长保留 1 年。<br>
+                        ⚠️「恢复到这天」会替换全部数据（这天之后的登记都会没了）。只是某一笔错了 → 用「📜 操作日志 → 恢复这一条」。<br>
+                        「⬇️ 下载JSON」可把某天的数据存成文件（建议放到 Google Drive），以后可用上面的「导入备份」恢复。
+                    </p>
+                    <div id="ltBackupList"></div>
+                </div>
                 
                 <div class="dashboard-section">
                     <h3>数据管理</h3>
@@ -2373,6 +2383,7 @@
 
             // 撤销/重做 + 操作日志：迁移之后立刻启动（迁移写入不算用户操作），且不受后面步骤出错影响
             _initSafe('撤销/操作日志启动', initUndoRedo);
+            _initSafe('长期备份', ltSnapshotIfNeeded); // 第2层：每天一份长期备份
 
             const today = new Date().toISOString().split('T')[0];
             document.querySelectorAll('input[type="date"]').forEach(input => {
@@ -2448,6 +2459,7 @@
                 case 'export':
                     refreshDataStats();
                     renderAutoBackupList();
+                    renderLongtermBackupList();
                     if (!document.getElementById('export_start_date').value) setExportRange('thisMonth');
                     break;
                 case 'overview':
@@ -3142,6 +3154,203 @@
         }
         // ========== 从自动备份恢复 END ==========
 
+        // ========== 长期备份（第2层：每日/月末，IndexedDB）START ==========
+        // 每天第一次打开页面或保存时，拍一份全量快照存到 IndexedDB（空间大，不占 localStorage）。
+        // 保留：最近 90 天每天一份；更早的每月只留最后一份（月末），最多保留 365 天。
+        // meta 存条数/大小（列表只读它），data 存完整数据（恢复/下载时才读）。
+        const LT_DB = 'finance_longterm', LT_DAILY_DAYS = 90, LT_KEEP_DAYS = 365;
+        let _ltDbP = null, _ltDoneDay = null;
+        window._ltError = null;
+
+        function ltDb() {
+            if (_ltDbP) return _ltDbP;
+            _ltDbP = new Promise((resolve, reject) => {
+                if (!window.indexedDB) { reject(new Error('浏览器不支持 IndexedDB')); return; }
+                const req = indexedDB.open(LT_DB, 1);
+                req.onupgradeneeded = () => {
+                    const db = req.result;
+                    if (!db.objectStoreNames.contains('meta')) db.createObjectStore('meta', { keyPath: 'day' });
+                    if (!db.objectStoreNames.contains('data')) db.createObjectStore('data', { keyPath: 'day' });
+                };
+                req.onsuccess = () => resolve(req.result);
+                req.onerror = () => reject(req.error);
+            });
+            _ltDbP.catch(() => { _ltDbP = null; });
+            return _ltDbP;
+        }
+        function _ltReq(db, store, mode, fn) {
+            return new Promise((resolve, reject) => {
+                const tx = db.transaction(store, mode);
+                const r = fn(tx.objectStore(store));
+                tx.oncomplete = () => resolve(r && r.result);
+                tx.onerror = () => reject(tx.error);
+                tx.onabort = () => reject(tx.error);
+            });
+        }
+        function _ltLocalDay(d) {
+            d = d || new Date();
+            return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+        }
+        function _ltDayDiff(dayStr, todayStr) {
+            const a = new Date(dayStr + 'T00:00:00'), b = new Date(todayStr + 'T00:00:00');
+            return Math.round((b - a) / 86400000);
+        }
+
+        function ltSnapshotIfNeeded() {
+            const day = _ltLocalDay();
+            if (_ltDoneDay === day) return; // 当天已处理过（内存判断，不反复读库）
+            _ltDoneDay = day;
+            // 请求「持久存储」，避免浏览器在磁盘紧张时自动清掉长期备份
+            try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {}
+            ltDb().then(db => _ltReq(db, 'meta', 'readonly', s => s.get(day)).then(exist => {
+                if (exist) return;
+                const data = {};
+                let size = 0;
+                Object.values(STORAGE_KEYS).forEach(k => {
+                    const v = localStorage.getItem(k);
+                    if (v) { data[k] = v; size += v.length; }
+                });
+                const cnt = k => { try { const v = JSON.parse(data[k] || '[]'); return Array.isArray(v) ? v.length : 0; } catch (e) { return 0; } };
+                const meta = { day, ts: Date.now(), size,
+                    counts: { bank: cnt(STORAGE_KEYS.bank), cash: cnt(STORAGE_KEYS.cash), suppliers: cnt(STORAGE_KEYS.suppliers) } };
+                return _ltReq(db, 'data', 'readwrite', s => s.put({ day, data }))
+                    .then(() => _ltReq(db, 'meta', 'readwrite', s => s.put(meta)))
+                    .then(() => ltPrune(db));
+            })).then(() => {
+                window._ltError = null;
+                if (_currentTab === 'export') renderLongtermBackupList();
+            }).catch(err => {
+                window._ltError = (err && err.message) || String(err);
+                console.warn('[长期备份] 失败', err);
+            });
+        }
+
+        // 清理：90 天内全留；90~365 天每月只留最后一天；365 天以上删除
+        function ltPrune(db) {
+            const today = _ltLocalDay();
+            return _ltReq(db, 'meta', 'readonly', s => s.getAllKeys()).then(days => {
+                const del = [];
+                const lastOfMonth = {};
+                days.forEach(d => {
+                    const age = _ltDayDiff(d, today);
+                    if (age > LT_KEEP_DAYS) { del.push(d); return; }
+                    if (age > LT_DAILY_DAYS) {
+                        const m = d.slice(0, 7);
+                        if (!lastOfMonth[m] || d > lastOfMonth[m]) lastOfMonth[m] = d;
+                    }
+                });
+                days.forEach(d => {
+                    const age = _ltDayDiff(d, today);
+                    if (age > LT_DAILY_DAYS && age <= LT_KEEP_DAYS && lastOfMonth[d.slice(0, 7)] !== d) del.push(d);
+                });
+                if (del.length === 0) return;
+                return _ltReq(db, 'meta', 'readwrite', s => del.forEach(d => s.delete(d)))
+                    .then(() => _ltReq(db, 'data', 'readwrite', s => del.forEach(d => s.delete(d))));
+            });
+        }
+
+        function _ltDayLabel(day) {
+            const d = new Date(day + 'T00:00:00');
+            return `${d.getFullYear()}年${d.getMonth()+1}月${d.getDate()}日 周${'日一二三四五六'[d.getDay()]}`;
+        }
+
+        function renderLongtermBackupList() {
+            const el = document.getElementById('ltBackupList');
+            if (!el) return;
+            el.innerHTML = '<p style="color:#999;">加载中… Loading…</p>';
+            ltDb().then(db => _ltReq(db, 'meta', 'readonly', s => s.getAll())).then(metas => {
+                metas.sort((a, b) => b.day.localeCompare(a.day));
+                const today = _ltLocalDay();
+                const totalMB = metas.reduce((s, m) => s + m.size, 0) * 2 / 1048576;
+                const persistNote = navigator.storage && navigator.storage.persisted
+                    ? navigator.storage.persisted().then(p => p) : Promise.resolve(null);
+                return persistNote.then(persisted => {
+                    const status = window._ltError
+                        ? `<div style="padding:10px 14px;background:#ffebee;border:1px solid #ef9a9a;border-radius:8px;color:#c62828;">❌ 今天的长期备份没有存成功：${escapeHtmlAudit(window._ltError)}<br>请用「导出备份JSON」手动备份一份。</div>`
+                        : `<div style="padding:10px 14px;background:#e8f5e9;border:1px solid #a5d6a7;border-radius:8px;color:#2e7d32;">✅ 已保存 ${metas.length} 份长期备份${metas.length ? `（最早 ${metas[metas.length-1].day}）` : ''}，约占 ${totalMB.toFixed(1)} MB 浏览器空间${persisted === true ? '，已开启持久存储（浏览器不会自动清理）' : persisted === false ? '<br><span style="color:#ef6c00;">⚠️ 浏览器未开启持久存储：磁盘空间很紧张时，浏览器可能自动清掉这些备份。请务必定期「导出备份JSON」。</span>' : ''}</div>`;
+                    if (metas.length === 0) {
+                        el.innerHTML = status + '<p style="color:#999;margin-top:10px;">暂无长期备份（今天第一次打开或保存时会自动生成）</p>';
+                        return;
+                    }
+                    const cur = k => loadData(k).length;
+                    const rows = metas.map(m => {
+                        const age = _ltDayDiff(m.day, today);
+                        const kind = age > LT_DAILY_DAYS ? '<span style="color:#6a1b9a;">月末保留</span>' : '每日';
+                        return `<tr style="border-bottom:1px solid #eee;">
+                            <td style="padding:6px 10px;">${_ltDayLabel(m.day)}</td>
+                            <td style="padding:6px 10px;">${kind}</td>
+                            <td style="padding:6px 10px;text-align:right;">${m.counts.bank}</td>
+                            <td style="padding:6px 10px;text-align:right;">${m.counts.cash}</td>
+                            <td style="padding:6px 10px;text-align:right;">${m.counts.suppliers}</td>
+                            <td style="padding:6px 10px;white-space:nowrap;">
+                                <button class="btn btn-secondary btn-sm" onclick="restoreLongtermBackup('${m.day}')">⏪ 恢复到这天</button>
+                                <button class="btn btn-secondary btn-sm" onclick="downloadLongtermBackup('${m.day}')">⬇️ 下载JSON</button>
+                            </td></tr>`;
+                    }).join('');
+                    el.innerHTML = status + `<div style="overflow-x:auto;margin-top:10px;"><table style="border-collapse:collapse;width:100%;max-width:900px;">
+                        <thead><tr style="background:#f1f3f5;">
+                            <th style="padding:6px 10px;text-align:left;">日期 Date</th><th style="padding:6px 10px;text-align:left;">类型</th>
+                            <th style="padding:6px 10px;text-align:right;">银行记录</th><th style="padding:6px 10px;text-align:right;">备用金记录</th>
+                            <th style="padding:6px 10px;text-align:right;">供应商供货</th><th></th></tr></thead>
+                        <tbody>
+                        <tr style="background:#e8f5e9;"><td style="padding:6px 10px;"><b>现在 Now（对比用）</b></td><td></td>
+                            <td style="padding:6px 10px;text-align:right;"><b>${cur(STORAGE_KEYS.bank)}</b></td>
+                            <td style="padding:6px 10px;text-align:right;"><b>${cur(STORAGE_KEYS.cash)}</b></td>
+                            <td style="padding:6px 10px;text-align:right;"><b>${cur(STORAGE_KEYS.suppliers)}</b></td><td></td></tr>
+                        ${rows}</tbody></table></div>`;
+                });
+            }).catch(err => {
+                el.innerHTML = `<div style="padding:10px 14px;background:#ffebee;border:1px solid #ef9a9a;border-radius:8px;color:#c62828;">❌ 浏览器不允许保存长期备份（${escapeHtmlAudit((err && err.message) || err)}）。常见原因：无痕/隐私模式。请用普通窗口打开，并定期「导出备份JSON」。</div>`;
+            });
+        }
+
+        function _ltGetData(day) {
+            return ltDb().then(db => _ltReq(db, 'data', 'readonly', s => s.get(day))).then(r => {
+                if (!r || !r.data) throw new Error('这份备份读取失败');
+                return r.data;
+            });
+        }
+
+        function restoreLongtermBackup(day) {
+            _ltGetData(day).then(snap => {
+                if (!confirm(`⏪ 确认把【全部数据】恢复到 ${_ltDayLabel(day)} 的长期备份？\n\n⚠️ 这一天之后登记 / 修改的所有数据都会被替换掉！\n\n如果只是某一笔记错了，建议用「📜 操作日志 → 恢复这一条」，只改那一笔，其他数据不动。\n\n恢复后如果不对，可以马上按右下角「↩ 撤销」退回（刷新页面前有效）。`)) return;
+                undoCommit();
+                auditCommit();
+                const topBefore = _undoStack[_undoStack.length - 1];
+                _withAuditSource('从长期备份恢复（' + day + '）', () => {
+                    Object.values(STORAGE_KEYS).forEach(k => undoCapture(k));
+                });
+                Object.values(STORAGE_KEYS).forEach(k => {
+                    if (k in snap) localStorage.setItem(k, snap[k]);
+                    else localStorage.removeItem(k);
+                });
+                undoCommit();
+                const last = _undoStack[_undoStack.length - 1];
+                if (last && last !== topBefore) { last.label = '从长期备份恢复（' + day + '）'; updateUndoButtons(); }
+                refreshCurrentTab();
+                showToast('✅ 已恢复到 ' + _ltDayLabel(day));
+            }).catch(err => alert('⚠️ ' + ((err && err.message) || err)));
+        }
+
+        // 下载成与「导出备份JSON」相同格式的文件（含全部表），可直接用「导入备份」恢复
+        function downloadLongtermBackup(day) {
+            _ltGetData(day).then(snap => {
+                const out = { version: '4.4', exportDate: new Date().toISOString(), snapshotDay: day };
+                Object.keys(STORAGE_KEYS).forEach(name => {
+                    const raw = snap[STORAGE_KEYS[name]];
+                    try { out[name] = raw ? JSON.parse(raw) : []; } catch (e) { out[name] = []; }
+                });
+                const blob = new Blob([JSON.stringify(out, null, 2)], { type: 'application/json' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `finance_backup_${day}.json`;
+                a.click();
+                setTimeout(() => URL.revokeObjectURL(url), 1000);
+            }).catch(err => alert('⚠️ ' + ((err && err.message) || err)));
+        }
+        // ========== 长期备份（第2层）END ==========
+
         // ========== Excel 组件按需加载 START ==========
         // 原来在 <head> 同步加载 cdnjs，网络慢时整个页面卡住转圈；现在只在点导出时加载，两个来源轮流试
         const XLSX_SOURCES = [
@@ -3248,6 +3457,7 @@
                 }
             }
             try { _runHourlyBackup(); } catch (e) { /* 备份失败不影响主流程 */ }
+            try { ltSnapshotIfNeeded(); } catch (e) { /* 页面跨天没刷新时，第一次保存补拍当天长期备份 */ }
         }
         function loadData(key) {
             const raw = localStorage.getItem(key);
