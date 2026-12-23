@@ -573,8 +573,7 @@
         }
         
     </style>
-    <!-- SheetJS库用于Excel导出 -->
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <!-- SheetJS（Excel导出）改为点击导出时才加载，见 ensureXLSX()；页面打开不再依赖外网 -->
 </head>
 <body>
     <div class="container">
@@ -582,7 +581,7 @@
         <div class="header" style="position:relative;">
             <h1>💰 财务管理系统 V4.3</h1>
             <p class="subtitle">Ken专用版 - 仓库/网店实体分账 & 内部结算 & 双币种 | 更新:2026-05-27</p>
-            <span id="app_version_badge" style="position:absolute;top:10px;right:14px;background:#1565c0;color:#fff;font-size:12px;font-weight:700;padding:3px 10px;border-radius:20px;letter-spacing:0.5px;opacity:0.85;">v2026.12.09-1</span>
+            <span id="app_version_badge" style="position:absolute;top:10px;right:14px;background:#1565c0;color:#fff;font-size:12px;font-weight:700;padding:3px 10px;border-radius:20px;letter-spacing:0.5px;opacity:0.85;">v2026.12.23-1</span>
         </div>
         
         <div class="tabs">
@@ -2708,36 +2707,112 @@
         }
         // ========== 从自动备份恢复 END ==========
 
+        // ========== Excel 组件按需加载 START ==========
+        // 原来在 <head> 同步加载 cdnjs，网络慢时整个页面卡住转圈；现在只在点导出时加载，两个来源轮流试
+        const XLSX_SOURCES = [
+            'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js',
+            'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js'
+        ];
+        let _xlsxLoading = null;
+        function _loadScript(src, timeoutMs) {
+            return new Promise((resolve, reject) => {
+                const s = document.createElement('script');
+                s.src = src;
+                const timer = setTimeout(() => { s.remove(); reject(new Error('timeout')); }, timeoutMs);
+                s.onload = () => { clearTimeout(timer); window.XLSX ? resolve() : reject(new Error('no XLSX')); };
+                s.onerror = () => { clearTimeout(timer); s.remove(); reject(new Error('load error')); };
+                document.head.appendChild(s);
+            });
+        }
+        function ensureXLSX() {
+            if (window.XLSX) return Promise.resolve();
+            if (_xlsxLoading) return _xlsxLoading;
+            _xlsxLoading = XLSX_SOURCES.reduce(
+                (p, src) => p.catch(() => window.XLSX ? undefined : _loadScript(src, 20000)),
+                Promise.reject()
+            ).finally(() => { _xlsxLoading = null; });
+            return _xlsxLoading;
+        }
+        function withXLSX(fn) {
+            showToast('⏳ 正在加载导出组件，请稍候… / Loading export module…');
+            ensureXLSX().then(() => fn()).catch(() => {
+                alert('⚠️ 导出组件加载失败（两个下载来源都连不上）。\n\n请检查网络（可换手机热点）后再点一次导出。\n记账、查看等其他功能不受影响。');
+            });
+        }
+        // ========== Excel 组件按需加载 END ==========
+
+        // ========== 自动备份（限额版）START ==========
+        // 每小时第一次保存时拍一份全量快照，保留 48 小时；所有备份合计最多约 1.5M 字符，
+        // 保证正常记账永远有空间（浏览器 localStorage 约 5M 字符上限）
+        const BACKUP_BUDGET_CHARS = 1500000;
+        const _BACKUP_RE = /^finance_backup_\d{8}h\d{2}$/;
+        function _backupKeysOldestFirst() {
+            return Object.keys(localStorage).filter(k => _BACKUP_RE.test(k)).sort();
+        }
+        function _removeOldestBackup() {
+            const keys = _backupKeysOldestFirst();
+            if (keys.length === 0) return false;
+            localStorage.removeItem(keys[0]);
+            return true;
+        }
+        function _isQuotaError(e) {
+            return e && (e.name === 'QuotaExceededError' || e.name === 'NS_ERROR_DOM_QUOTA_REACHED' || e.code === 22 || e.code === 1014);
+        }
+        function _runHourlyBackup() {
+            const now = new Date();
+            const hourKey = 'finance_backup_' +
+                now.getFullYear().toString() +
+                String(now.getMonth()+1).padStart(2,'0') +
+                String(now.getDate()).padStart(2,'0') +
+                'h' + String(now.getHours()).padStart(2,'0');
+            if (localStorage.getItem(hourKey)) return;
+            // ① 先清理 48 小时前的（原来清理排在写入之后，写入失败就永远不清理）
+            const cutoff = Date.now() - 48 * 3600 * 1000;
+            _backupKeysOldestFirst().forEach(k => {
+                const ks = k.replace('finance_backup_','');
+                const t = new Date(+ks.slice(0,4), +ks.slice(4,6)-1, +ks.slice(6,8), +ks.slice(9,11)).getTime();
+                if (t < cutoff) localStorage.removeItem(k);
+            });
+            // ② 拍快照
+            const snapshot = {};
+            let dataChars = 0;
+            Object.values(STORAGE_KEYS).forEach(k => {
+                const v = localStorage.getItem(k);
+                if (v) { snapshot[k] = v; dataChars += v.length; }
+            });
+            const json = JSON.stringify(snapshot);
+            // 单份就超过限额：数据本身不大(≤1.75M)时只保留这一份最新的，否则跳过备份
+            const budget = json.length > BACKUP_BUDGET_CHARS
+                ? (dataChars <= 1750000 ? json.length : 0)
+                : BACKUP_BUDGET_CHARS;
+            if (budget === 0) { console.warn('[备份] 数据量过大，跳过自动备份，请定期导出备份JSON'); return; }
+            // ③ 删最旧的，直到放得下
+            const usedByBackups = () => _backupKeysOldestFirst().reduce((s, k) => s + (localStorage.getItem(k) || '').length, 0);
+            while (usedByBackups() + json.length > budget && _removeOldestBackup()) {}
+            // ④ 写入；空间不足就再删最旧的重试
+            for (;;) {
+                try { localStorage.setItem(hourKey, json); return; }
+                catch (e) {
+                    if (!_isQuotaError(e) || !_removeOldestBackup()) { console.warn('[备份] 空间不足，本小时跳过备份'); return; }
+                }
+            }
+        }
+        // ========== 自动备份（限额版）END ==========
+
         // ── 数据读写（无缓存，每次直接读 localStorage，彻底消除多标签页数据竞争）──
         function saveData(key, data) {
             undoCapture(key);
-            localStorage.setItem(key, JSON.stringify(data));
-            // 每小时自动备份一次，保留最近 48 小时
-            try {
-                const now = new Date();
-                const hourKey = 'finance_backup_' +
-                    now.getFullYear().toString() +
-                    String(now.getMonth()+1).padStart(2,'0') +
-                    String(now.getDate()).padStart(2,'0') +
-                    'h' + String(now.getHours()).padStart(2,'0');
-                if (!localStorage.getItem(hourKey)) {
-                    const snapshot = {};
-                    Object.values(STORAGE_KEYS).forEach(k => {
-                        const v = localStorage.getItem(k);
-                        if (v) snapshot[k] = v;
-                    });
-                    localStorage.setItem(hourKey, JSON.stringify(snapshot));
-                    // 清理 48 小时前的备份
-                    const cutoff = Date.now() - 48 * 3600 * 1000;
-                    Object.keys(localStorage)
-                        .filter(k => /^finance_backup_\d{8}h\d{2}$/.test(k))
-                        .forEach(k => {
-                            const ks = k.replace('finance_backup_','');
-                            const yr=+ks.slice(0,4),mo=+ks.slice(4,6)-1,dy=+ks.slice(6,8),hr=+ks.slice(9,11);
-                            if (new Date(yr,mo,dy,hr).getTime() < cutoff) localStorage.removeItem(k);
-                        });
+            const raw = JSON.stringify(data);
+            // 主数据优先：空间不足时先删旧备份腾地方，绝不能让记账失败
+            for (;;) {
+                try { localStorage.setItem(key, raw); break; }
+                catch (e) {
+                    if (_isQuotaError(e) && _removeOldestBackup()) continue;
+                    alert('❌ 保存失败：浏览器存储空间已满。\n\n请先到「导出报表」页点「导出备份JSON」保存一份，再联系处理。');
+                    throw e;
                 }
-            } catch(e) { /* 备份失败不影响主流程 */ }
+            }
+            try { _runHourlyBackup(); } catch (e) { /* 备份失败不影响主流程 */ }
         }
         function loadData(key) {
             const raw = localStorage.getItem(key);
@@ -3045,6 +3120,7 @@
         }
 
         function exportPrepayExcel() {
+            if (!window.XLSX) { withXLSX(exportPrepayExcel); return; }
             const clients = getPrepayClients();
             const records = getPrepayRecords().sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id);
             if (!window.XLSX) { alert('Excel 库未加载，请刷新页面重试'); return; }
@@ -6248,6 +6324,7 @@
         }
         
         function exportExcel() {
+            if (!window.XLSX) { withXLSX(exportExcel); return; }
             const startStr = document.getElementById('export_start_date').value;
             const endStr = document.getElementById('export_end_date').value;
             
