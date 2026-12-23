@@ -581,7 +581,7 @@
         <div class="header" style="position:relative;">
             <h1>💰 财务管理系统 V4.3</h1>
             <p class="subtitle">Ken专用版 - 仓库/网店实体分账 & 内部结算 & 双币种 | 更新:2026-05-27</p>
-            <span id="app_version_badge" style="position:absolute;top:10px;right:14px;background:#1565c0;color:#fff;font-size:12px;font-weight:700;padding:3px 10px;border-radius:20px;letter-spacing:0.5px;opacity:0.85;">v2026.12.23-1</span>
+            <span id="app_version_badge" style="position:absolute;top:10px;right:14px;background:#1565c0;color:#fff;font-size:12px;font-weight:700;padding:3px 10px;border-radius:20px;letter-spacing:0.5px;opacity:0.85;">v2026.12.23-2</span>
         </div>
         
         <div class="tabs">
@@ -602,6 +602,7 @@
                 <button class="tab" onclick="switchTab('overview')">📈 收支总览</button>
                 <button class="tab" onclick="switchTab('export')">📤 导出报表</button>
                 <button class="tab" onclick="switchTab('prepay')">💳 客户预充值</button>
+                <button class="tab" onclick="switchTab('audit')">📜 操作日志</button>
             </div>
         </div>
         
@@ -1916,6 +1917,31 @@
         </div>
         <!-- ========== 客户预充值 TAB END ========== -->
 
+        <!-- ========== 操作日志 TAB START ========== -->
+        <div id="audit" class="tab-content">
+            <h2>📜 操作日志 Audit Log</h2>
+            <div class="dashboard-section">
+                <p style="margin:0 0 12px;color:#666;line-height:1.7;">
+                    每一次新增 / 修改 / 删除都会记在这里（保留 365 天，存在本机浏览器）。<br>
+                    很久以后才发现某一笔错了：在这里搜出那一步 → 点「↩ 恢复这一条」，只改回那一条，<b>之后登记的正确记录都不受影响</b>。
+                </p>
+                <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;">
+                    <div><label style="font-size:12px;color:#666;">从 From</label><br><input type="date" id="audit_from" onchange="renderAuditLog(true)"></div>
+                    <div><label style="font-size:12px;color:#666;">到 To</label><br><input type="date" id="audit_to" onchange="renderAuditLog(true)"></div>
+                    <div><label style="font-size:12px;color:#666;">表 Table</label><br><select id="audit_table" onchange="renderAuditLog(true)"><option value="">全部表 All</option></select></div>
+                    <div><label style="font-size:12px;color:#666;">动作 Action</label><br>
+                        <select id="audit_action" onchange="renderAuditLog(true)">
+                            <option value="">全部 All</option><option>新增</option><option>修改</option><option>删除</option><option>批量</option><option>整体修改</option>
+                        </select></div>
+                    <div style="flex:1;min-width:200px;"><label style="font-size:12px;color:#666;">关键词 Keyword（客户名、金额、备注…）</label><br>
+                        <input type="text" id="audit_kw" autocomplete="off" placeholder="如：永春宏太 / 5000" oninput="renderAuditLog(true)" style="width:100%;"></div>
+                    <button class="btn btn-secondary" onclick="auditResetFilters()">清空筛选 Reset</button>
+                </div>
+            </div>
+            <div id="auditLogList" style="margin-top:15px;"></div>
+        </div>
+        <!-- ========== 操作日志 TAB END ========== -->
+
         </div>
 
         <!-- 编辑供应商Modal -->
@@ -2426,6 +2452,9 @@
                     refreshCheckStats();
                     renderCheckAlerts();
                     break;
+                case 'audit':
+                    renderAuditLog(true);
+                    break;
                 case 'prepay':
                     refreshPrepay();
                     break;
@@ -2473,6 +2502,7 @@
         };
 
         function undoCapture(key) {
+            auditCapture(key); // 操作日志：不受撤销暂停影响，系统自动写入也记录
             if (!_undoReady || _undoSuspended > 0) return;
             if (!Object.values(STORAGE_KEYS).includes(key)) return;
             if (!_undoPending) {
@@ -2547,6 +2577,7 @@
             _undoSuspended++;
             try {
                 Object.keys(snap).forEach(k => {
+                    auditCapture(k);
                     if (snap[k] === null) localStorage.removeItem(k);
                     else localStorage.setItem(k, snap[k]);
                 });
@@ -2557,7 +2588,8 @@
             undoCommit(); // 先把未提交的一步落定
             const step = _undoStack.pop();
             if (!step) { showToast('没有可以撤销的操作 / Nothing to undo'); return; }
-            _undoApply(step.before);
+            auditCommit();
+            _withAuditSource('撤销：' + step.label, () => _undoApply(step.before));
             _redoStack.push(step);
             _undoSuspended++;
             try { refreshCurrentTab(); } finally { _undoSuspended--; }
@@ -2569,7 +2601,8 @@
             undoCommit();
             const step = _redoStack.pop();
             if (!step) { showToast('没有可以重做的操作 / Nothing to redo'); return; }
-            _undoApply(step.after);
+            auditCommit();
+            _withAuditSource('重做：' + step.label, () => _undoApply(step.after));
             _undoStack.push(step);
             _undoSuspended++;
             try { refreshCurrentTab(); } finally { _undoSuspended--; }
@@ -2622,7 +2655,7 @@
             const _origProcessDueChecks = processDueChecks;
             processDueChecks = function () {
                 _undoSuspended++;
-                try { return _origProcessDueChecks.apply(this, arguments); }
+                try { return _withAuditSource('系统自动：支票到期兑现', () => _origProcessDueChecks.apply(this, arguments)); }
                 finally { _undoSuspended--; }
             };
 
@@ -2635,8 +2668,322 @@
             });
 
             _undoReady = true;
+            setTimeout(auditPrune, 5000); // 清理 365 天前的操作日志
         }
         // ========== 撤销 / 重做 (Undo / Redo) END ==========
+
+        // ========== 操作日志 (Audit Log) START ==========
+        // 每一次数据变化（手动、撤销/重做、系统自动、恢复备份）都按「记录」写一条日志到 IndexedDB：
+        // 时间、来源、哪张表、新增/删除/修改、改之前、改之后。保留 365 天。
+        // 用途：很久以后才发现的错误，找到那一步，只恢复那一条，不影响之后登记的正确数据。
+        const AUDIT_DB = 'finance_audit', AUDIT_STORE = 'log', AUDIT_KEEP_DAYS = 365, AUDIT_BATCH_LIMIT = 300;
+        let _auditPending = null, _auditSource = null, _auditDbP = null;
+        let _auditCache = null, _auditShowN = 200, _auditOpenId = null;
+
+        function _withAuditSource(src, fn) {
+            const prev = _auditSource;
+            _auditSource = _auditSource || src;
+            try { return fn(); } finally { _auditSource = prev; }
+        }
+
+        function auditDb() {
+            if (_auditDbP) return _auditDbP;
+            _auditDbP = new Promise((resolve, reject) => {
+                if (!window.indexedDB) { reject(new Error('浏览器不支持 IndexedDB')); return; }
+                const req = indexedDB.open(AUDIT_DB, 1);
+                req.onupgradeneeded = () => {
+                    const s = req.result.createObjectStore(AUDIT_STORE, { keyPath: 'id', autoIncrement: true });
+                    s.createIndex('ts', 'ts');
+                };
+                req.onsuccess = () => resolve(req.result);
+                req.onerror = () => reject(req.error);
+            });
+            _auditDbP.catch(() => { _auditDbP = null; });
+            return _auditDbP;
+        }
+
+        function auditCapture(key) {
+            if (!_undoReady) return; // 页面初始化（数据迁移）不记
+            if (!Object.values(STORAGE_KEYS).includes(key)) return;
+            if (!_auditPending) {
+                _auditPending = { before: {}, ts: Date.now(), source: _auditSource || '手动操作' };
+                setTimeout(auditCommit, 0);
+            }
+            if (!(key in _auditPending.before)) _auditPending.before[key] = localStorage.getItem(key);
+        }
+
+        function auditCommit() {
+            const p = _auditPending;
+            _auditPending = null;
+            if (!p) return;
+            const stepId = p.ts + '-' + Math.random().toString(36).slice(2, 8);
+            const base = { ts: p.ts, stepId, source: p.source };
+            const entries = [];
+            Object.keys(p.before).forEach(k => {
+                const bRaw = p.before[k], aRaw = localStorage.getItem(k);
+                if (bRaw === aRaw) return;
+                const table = UNDO_KEY_LABELS[k] || k;
+                let A = null, B = null;
+                try { A = JSON.parse(bRaw || '[]'); B = JSON.parse(aRaw || '[]'); } catch (e) {}
+                const isIdArr = Array.isArray(A) && Array.isArray(B) &&
+                    A.concat(B).every(x => x && typeof x === 'object' && 'id' in x);
+                if (!isIdArr) {
+                    entries.push({ ...base, key: k, table, action: '整体修改', recordId: null, raw: true,
+                        before: bRaw, after: aRaw, summary: '修改' + table });
+                    return;
+                }
+                const mapA = new Map(A.map(x => [String(x.id), x]));
+                const mapB = new Map(B.map(x => [String(x.id), x]));
+                const added = B.filter(x => !mapA.has(String(x.id)));
+                const removed = A.filter(x => !mapB.has(String(x.id)));
+                const modified = B.filter(x => mapA.has(String(x.id)) && JSON.stringify(mapA.get(String(x.id))) !== JSON.stringify(x));
+                const total = added.length + removed.length + modified.length;
+                if (total === 0) return;
+                if (total > AUDIT_BATCH_LIMIT) {
+                    entries.push({ ...base, key: k, table, action: '批量', recordId: null, raw: true,
+                        before: bRaw, after: aRaw,
+                        summary: `批量变动 ${table}：新增${added.length} 删除${removed.length} 修改${modified.length}` });
+                    return;
+                }
+                added.forEach(x => entries.push({ ...base, key: k, table, action: '新增', recordId: String(x.id), before: null, after: x, summary: _undoBrief(x) }));
+                removed.forEach(x => entries.push({ ...base, key: k, table, action: '删除', recordId: String(x.id), before: x, after: null, summary: _undoBrief(x) }));
+                modified.forEach(x => entries.push({ ...base, key: k, table, action: '修改', recordId: String(x.id), before: mapA.get(String(x.id)), after: x, summary: _undoBrief(x) }));
+            });
+            if (entries.length === 0) return;
+            _auditCache = null;
+            auditDb().then(db => new Promise((resolve, reject) => {
+                const tx = db.transaction(AUDIT_STORE, 'readwrite');
+                const s = tx.objectStore(AUDIT_STORE);
+                entries.forEach(e => s.add(e));
+                tx.oncomplete = resolve;
+                tx.onerror = () => reject(tx.error);
+            })).then(() => {
+                if (_currentTab === 'audit') renderAuditLog();
+            }).catch(e => console.warn('[操作日志] 写入失败', e));
+        }
+
+        function auditGetAll() {
+            if (_auditCache) return Promise.resolve(_auditCache);
+            return auditDb().then(db => new Promise((resolve, reject) => {
+                const req = db.transaction(AUDIT_STORE, 'readonly').objectStore(AUDIT_STORE).getAll();
+                req.onsuccess = () => { _auditCache = req.result.sort((a, b) => b.id - a.id); resolve(_auditCache); };
+                req.onerror = () => reject(req.error);
+            }));
+        }
+
+        function auditPrune() {
+            const cutoff = Date.now() - AUDIT_KEEP_DAYS * 86400000;
+            auditDb().then(db => {
+                const tx = db.transaction(AUDIT_STORE, 'readwrite');
+                const req = tx.objectStore(AUDIT_STORE).index('ts').openCursor(IDBKeyRange.upperBound(cutoff));
+                req.onsuccess = () => { const c = req.result; if (c) { c.delete(); c.continue(); } };
+            }).catch(() => {});
+        }
+
+        // ── 字段中文名 / 显示 ──
+        const AUDIT_FIELD_LABELS = {
+            date: '日期', type: '类型', amount: '金额', currency: '币种', accountId: '银行账户', entity: '归属',
+            source: '对方户名', notes: '备注', businessType: '业务类型', costCategory: '成本分类', category: '分类',
+            clientId: '预充值客户', name: '名称', status: '状态', checkNumber: '支票号', payee: '收款人',
+            issueDate: '开票日期', dueDate: '到期日', bankAccountId: '支票账户', supplier: '供应商', desc: '说明',
+            hidden: '已停用', bankRecordId: '关联银行记录', relatedSupplier: '关联供应商', internalSettlement: '内部结算'
+        };
+        const AUDIT_SKIP_FIELDS = ['id', 'updatedAt', 'createdAt'];
+        function _auditFmtVal(field, v) {
+            if (v === undefined || v === null || v === '') return '<span style="color:#bbb;">（空）</span>';
+            if ((field === 'accountId' || field === 'bankAccountId') && v) {
+                const a = getBankAccounts().find(x => String(x.id) === String(v));
+                if (a) return escapeHtmlAudit(a.name);
+            }
+            if (field === 'clientId' && v) {
+                const c = getPrepayClients().find(x => String(x.id) === String(v));
+                if (c) return escapeHtmlAudit(c.name);
+            }
+            if (field === 'amount' && !isNaN(v)) return Number(v).toLocaleString('en-US', { maximumFractionDigits: 2 });
+            if (typeof v === 'object') return escapeHtmlAudit(JSON.stringify(v));
+            if (typeof v === 'boolean') return v ? '是' : '否';
+            return escapeHtmlAudit(String(v));
+        }
+        function escapeHtmlAudit(s) {
+            return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+        }
+        function _auditChangedFields(e) {
+            if (e.action !== '修改' || !e.before || !e.after) return [];
+            const keys = new Set(Object.keys(e.before).concat(Object.keys(e.after)));
+            return [...keys].filter(f => !AUDIT_SKIP_FIELDS.includes(f) &&
+                JSON.stringify(e.before[f]) !== JSON.stringify(e.after[f]));
+        }
+        function _auditTimeStr(ts) {
+            const d = new Date(ts);
+            const p2 = n => String(n).padStart(2, '0');
+            return `${d.getFullYear()}-${p2(d.getMonth()+1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}`;
+        }
+        function _auditDetailHtml(e) {
+            if (e.raw) {
+                return `<div style="color:#666;">这是整表/批量变动（如导入、清空、恢复备份），不逐条显示。<br>
+                    如需整体退回，请到「导出报表 → 从自动备份恢复」，或用导出的备份 JSON 导入。</div>`;
+            }
+            const rec = e.after || e.before || {};
+            const keys = new Set(Object.keys(e.before || {}).concat(Object.keys(e.after || {})));
+            const changed = _auditChangedFields(e);
+            const fields = [...keys].filter(f => !AUDIT_SKIP_FIELDS.includes(f));
+            fields.sort((a, b) => (changed.includes(b) - changed.includes(a)));
+            const rows = fields.map(f => {
+                const isCh = changed.includes(f);
+                return `<tr style="${isCh ? 'background:#fff8e1;' : ''}">
+                    <td style="padding:4px 10px;color:#555;white-space:nowrap;">${AUDIT_FIELD_LABELS[f] || f}${isCh ? ' ✏️' : ''}</td>
+                    <td style="padding:4px 10px;">${e.before ? _auditFmtVal(f, e.before[f]) : '<span style="color:#bbb;">—</span>'}</td>
+                    <td style="padding:4px 10px;">${e.after ? _auditFmtVal(f, e.after[f]) : '<span style="color:#bbb;">—</span>'}</td></tr>`;
+            }).join('');
+            return `<table style="border-collapse:collapse;width:100%;font-size:13px;">
+                <thead><tr style="background:#eceff1;"><th style="padding:4px 10px;text-align:left;">字段 Field</th>
+                <th style="padding:4px 10px;text-align:left;">改之前 Before</th><th style="padding:4px 10px;text-align:left;">改之后 After</th></tr></thead>
+                <tbody>${rows}</tbody></table>
+                <div style="font-size:12px;color:#999;margin-top:4px;">记录ID：${escapeHtmlAudit(e.recordId || '')}</div>`;
+        }
+
+        function _auditFiltered(all) {
+            const from = document.getElementById('audit_from')?.value;
+            const to = document.getElementById('audit_to')?.value;
+            const table = document.getElementById('audit_table')?.value;
+            const action = document.getElementById('audit_action')?.value;
+            const kw = (document.getElementById('audit_kw')?.value || '').trim().toLowerCase();
+            const fromTs = from ? new Date(from + 'T00:00:00').getTime() : -Infinity;
+            const toTs = to ? new Date(to + 'T23:59:59').getTime() : Infinity;
+            return all.filter(e => {
+                if (e.ts < fromTs || e.ts > toTs) return false;
+                if (table && e.table !== table) return false;
+                if (action && e.action !== action) return false;
+                if (kw) {
+                    const hay = (e.summary + ' ' + e.source + ' ' + (e.raw ? '' : JSON.stringify(e.before || {}) + JSON.stringify(e.after || {}))).toLowerCase();
+                    if (!hay.includes(kw)) return false;
+                }
+                return true;
+            });
+        }
+
+        function renderAuditLog(resetPaging) {
+            const el = document.getElementById('auditLogList');
+            if (!el) return;
+            if (resetPaging) _auditShowN = 200;
+            // 页面初始化会把空日期框填成今天；操作日志默认要看全部，首次打开时清空
+            if (!window._auditDatesCleared) {
+                window._auditDatesCleared = true;
+                ['audit_from', 'audit_to'].forEach(i => { const x = document.getElementById(i); if (x) x.value = ''; });
+            }
+            const tableSel = document.getElementById('audit_table');
+            if (tableSel && tableSel.options.length <= 1) {
+                const labels = [...new Set(Object.values(UNDO_KEY_LABELS))];
+                tableSel.innerHTML = '<option value="">全部表 All</option>' + labels.map(l => `<option>${l}</option>`).join('');
+            }
+            el.innerHTML = '<p style="color:#999;">加载中… Loading…</p>';
+            auditGetAll().then(all => {
+                const list = _auditFiltered(all);
+                const shown = list.slice(0, _auditShowN);
+                const color = { '新增': '#2e7d32', '删除': '#c62828', '修改': '#ef6c00', '批量': '#6a1b9a', '整体修改': '#6a1b9a' };
+                const rows = shown.map(e => {
+                    const ch = _auditChangedFields(e);
+                    const chText = ch.slice(0, 3).map(f => `${AUDIT_FIELD_LABELS[f] || f}: ${_auditFmtVal(f, e.before[f])} → ${_auditFmtVal(f, e.after[f])}`).join('；') + (ch.length > 3 ? ` 等${ch.length}项` : '');
+                    const srcAuto = e.source !== '手动操作';
+                    const open = _auditOpenId === e.id;
+                    return `<tr style="border-bottom:1px solid #eee;">
+                        <td style="padding:6px 8px;white-space:nowrap;font-size:12px;color:#555;">${_auditTimeStr(e.ts)}</td>
+                        <td style="padding:6px 8px;font-size:12px;">${srcAuto ? `<span style="background:#e3f2fd;color:#1565c0;padding:1px 6px;border-radius:3px;">${escapeHtmlAudit(e.source)}</span>` : '手动'}</td>
+                        <td style="padding:6px 8px;white-space:nowrap;">${escapeHtmlAudit(e.table)}</td>
+                        <td style="padding:6px 8px;"><b style="color:${color[e.action] || '#333'};">${e.action}</b></td>
+                        <td style="padding:6px 8px;">${escapeHtmlAudit(e.summary || '')}${chText ? `<div style="font-size:12px;color:#ef6c00;">${chText}</div>` : ''}</td>
+                        <td style="padding:6px 8px;white-space:nowrap;">
+                            <button class="btn btn-secondary btn-sm" onclick="toggleAuditDetail(${e.id})">${open ? '收起' : '详情'}</button>
+                            ${e.raw ? '' : `<button class="btn btn-sm" style="background:#1565c0;color:#fff;" onclick="restoreAuditEntry(${e.id})">↩ 恢复这一条</button>`}
+                        </td></tr>
+                        ${open ? `<tr><td colspan="6" style="padding:8px 12px;background:#fafafa;">${_auditDetailHtml(e)}</td></tr>` : ''}`;
+                }).join('');
+                el.innerHTML = `<div style="margin-bottom:8px;color:#666;font-size:13px;">共 ${list.length} 条（日志总数 ${all.length}，保留最近 ${AUDIT_KEEP_DAYS} 天）</div>
+                    ${list.length === 0 ? '<p style="color:#999;">没有符合条件的记录 / No records</p>' : `
+                    <div style="overflow-x:auto;"><table style="border-collapse:collapse;width:100%;">
+                    <thead><tr style="background:#f1f3f5;text-align:left;">
+                        <th style="padding:6px 8px;">时间 Time</th><th style="padding:6px 8px;">来源 Source</th>
+                        <th style="padding:6px 8px;">表 Table</th><th style="padding:6px 8px;">动作 Action</th>
+                        <th style="padding:6px 8px;">内容 Content</th><th style="padding:6px 8px;"></th></tr></thead>
+                    <tbody>${rows}</tbody></table></div>
+                    ${list.length > _auditShowN ? `<div style="text-align:center;margin-top:10px;"><button class="btn btn-secondary" onclick="_auditShowN += 200; renderAuditLog();">显示更多 Show more（还有 ${list.length - _auditShowN} 条）</button></div>` : ''}`}`;
+            }).catch(err => {
+                el.innerHTML = `<p style="color:#c62828;">⚠️ 操作日志读取失败：${escapeHtmlAudit(err.message || err)}</p>`;
+            });
+        }
+
+        function toggleAuditDetail(id) {
+            _auditOpenId = _auditOpenId === id ? null : id;
+            renderAuditLog();
+        }
+
+        function auditResetFilters() {
+            ['audit_from', 'audit_to', 'audit_kw'].forEach(i => { const x = document.getElementById(i); if (x) x.value = ''; });
+            ['audit_table', 'audit_action'].forEach(i => { const x = document.getElementById(i); if (x) x.value = ''; });
+            renderAuditLog(true);
+        }
+
+        // ── 恢复这一条（同一步里的关联记录一起恢复，保证账目一致）──
+        function restoreAuditEntry(id) {
+            auditGetAll().then(all => {
+                const entry = all.find(e => e.id === id);
+                if (!entry) return;
+                const step = all.filter(e => e.stepId === entry.stepId).sort((a, b) => a.id - b.id);
+                if (step.some(e => e.raw)) {
+                    alert('⚠️ 这一步包含整表/批量变动，不能按条恢复。\n\n请用「导出报表 → 从自动备份恢复」或备份 JSON。');
+                    return;
+                }
+                const plans = [], warns = [], skips = [];
+                step.forEach(e => {
+                    const cur = loadData(e.key);
+                    const curRec = cur.find(x => String(x.id) === e.recordId);
+                    const name = `${e.table}（${e.summary}）`;
+                    if (e.action === '新增') {
+                        if (!curRec) { skips.push(`${name}：已经不存在了`); return; }
+                        if (JSON.stringify(curRec) !== JSON.stringify(e.after)) warns.push(`${name}：新增之后又被修改过`);
+                        plans.push({ e, op: 'delete', text: `删除 ${name}` });
+                    } else if (e.action === '删除') {
+                        if (curRec) { skips.push(`${name}：已经存在了`); return; }
+                        plans.push({ e, op: 'add', text: `加回 ${name}` });
+                    } else if (e.action === '修改') {
+                        if (!curRec) {
+                            warns.push(`${name}：之后被删除了，将按修改前的样子加回`);
+                            plans.push({ e, op: 'add', text: `加回（修改前） ${name}` });
+                            return;
+                        }
+                        if (JSON.stringify(curRec) !== JSON.stringify(e.after)) warns.push(`${name}：这次修改之后又被改过，恢复会覆盖后来的修改`);
+                        plans.push({ e, op: 'replace', text: `改回修改前 ${name}` });
+                    }
+                });
+                if (plans.length === 0) {
+                    alert('ℹ️ 不需要恢复：\n\n' + skips.join('\n'));
+                    return;
+                }
+                let msg = `↩ 恢复【${_auditTimeStr(entry.ts)}】的这一步，将执行：\n\n` + plans.map(p => '• ' + p.text).join('\n');
+                if (step.length > 1) msg += `\n\n（这一步同时改了 ${step.length} 条记录，一起恢复以保证账目一致）`;
+                if (warns.length) msg += '\n\n⚠️ 注意：\n' + warns.map(w => '• ' + w).join('\n');
+                if (skips.length) msg += '\n\n跳过：\n' + skips.map(s => '• ' + s).join('\n');
+                msg += '\n\n其他记录都不会动。恢复后如果不对，可按右下角「↩ 撤销」。';
+                if (!confirm(msg)) return;
+                auditCommit(); undoCommit();
+                _withAuditSource(`从操作日志恢复（${_auditTimeStr(entry.ts)}）`, () => {
+                    const byKey = {};
+                    plans.forEach(p => { (byKey[p.e.key] = byKey[p.e.key] || []).push(p); });
+                    Object.keys(byKey).forEach(k => {
+                        let data = loadData(k);
+                        byKey[k].forEach(p => {
+                            if (p.op === 'delete') data = data.filter(x => String(x.id) !== p.e.recordId);
+                            else if (p.op === 'add') data.push(p.e.before);
+                            else if (p.op === 'replace') data = data.map(x => String(x.id) === p.e.recordId ? p.e.before : x);
+                        });
+                        saveData(k, data);
+                    });
+                });
+                refreshCurrentTab();
+                showToast('✅ 已恢复：' + plans.length + ' 条');
+            });
+        }
+        // ========== 操作日志 (Audit Log) END ==========
 
         // ========== 从自动备份恢复 START ==========
         function _listAutoBackups() {
@@ -2692,8 +3039,11 @@
             if (!snap || typeof snap !== 'object') { alert('⚠️ 这份备份读取失败，无法恢复'); return; }
             if (!confirm(`⏪ 确认把全部数据恢复到【${_backupKeyLabel(backupKey)}】这一份自动备份？\n\n这之后登记/修改的数据都会被替换掉。\n\n恢复后如果发现不对，可以马上按右下角「↩ 撤销」退回现在的状态（刷新页面前有效）。`)) return;
             undoCommit();
+            auditCommit();
             const topBefore = _undoStack[_undoStack.length - 1];
-            Object.values(STORAGE_KEYS).forEach(k => undoCapture(k));
+            _withAuditSource('从自动备份恢复（' + _backupKeyLabel(backupKey) + '）', () => {
+                Object.values(STORAGE_KEYS).forEach(k => undoCapture(k));
+            });
             Object.values(STORAGE_KEYS).forEach(k => {
                 if (k in snap) localStorage.setItem(k, snap[k]);
                 else localStorage.removeItem(k);
