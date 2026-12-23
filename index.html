@@ -581,7 +581,7 @@
         <div class="header" style="position:relative;">
             <h1>💰 财务管理系统 V4.3</h1>
             <p class="subtitle">Ken专用版 - 仓库/网店实体分账 & 内部结算 & 双币种 | 更新:2026-05-27</p>
-            <span id="app_version_badge" style="position:absolute;top:10px;right:14px;background:#1565c0;color:#fff;font-size:12px;font-weight:700;padding:3px 10px;border-radius:20px;letter-spacing:0.5px;opacity:0.85;">v2026.12.23-2</span>
+            <span id="app_version_badge" style="position:absolute;top:10px;right:14px;background:#1565c0;color:#fff;font-size:12px;font-weight:700;padding:3px 10px;border-radius:20px;letter-spacing:0.5px;opacity:0.85;">v2026.12.23-3</span>
         </div>
         
         <div class="tabs">
@@ -1934,10 +1934,12 @@
                             <option value="">全部 All</option><option>新增</option><option>修改</option><option>删除</option><option>批量</option><option>整体修改</option>
                         </select></div>
                     <div style="flex:1;min-width:200px;"><label style="font-size:12px;color:#666;">关键词 Keyword（客户名、金额、备注…）</label><br>
-                        <input type="text" id="audit_kw" autocomplete="off" placeholder="如：永春宏太 / 5000" oninput="renderAuditLog(true)" style="width:100%;"></div>
+                        <input type="text" id="audit_kw" autocomplete="off" placeholder="如：永春宏太 / 5000，输入后按回车或点「搜索」" onkeydown="if(event.key==='Enter') renderAuditLog(true)" style="width:100%;"></div>
+                    <button class="btn btn-primary" onclick="renderAuditLog(true)">🔍 搜索 Search</button>
                     <button class="btn btn-secondary" onclick="auditResetFilters()">清空筛选 Reset</button>
                 </div>
             </div>
+            <div id="auditStatus" style="margin-top:12px;"></div>
             <div id="auditLogList" style="margin-top:15px;"></div>
         </div>
         <!-- ========== 操作日志 TAB END ========== -->
@@ -2342,20 +2344,35 @@
             localStorage.setItem(migKey, Date.now().toString());
         }
 
-        window.onload = function() {
-            if (!localStorage.getItem(STORAGE_KEYS.categories)) {
-                saveData(STORAGE_KEYS.categories, DEFAULT_CATEGORIES);
+        // 初始化保护：每一步单独 try/catch，一步出错不再拖垮后面（错误显示在「操作日志」页的状态栏）
+        window._initErrors = [];
+        function _initSafe(name, fn) {
+            try { fn(); }
+            catch (e) {
+                console.error('[初始化出错]', name, e);
+                window._initErrors.push(name + '：' + ((e && e.message) || e));
             }
+        }
+
+        window.onload = function() {
+            _initSafe('默认分类', () => {
+                if (!localStorage.getItem(STORAGE_KEYS.categories)) {
+                    saveData(STORAGE_KEYS.categories, DEFAULT_CATEGORIES);
+                }
+            });
 
             // 数据迁移（按顺序，每个只跑一次）
-            runDataMigration_v4_3();
-            runEntityMigration();
-            runBankAccountInitBalance();
-            runCCBInitBalance();
-            runAccountMigration_v2();
-            cleanBdoKaiInitRecords();  // 清除 v2 迁移写入的错误 BDO→开时 划转记录
-            runSettlementFix();   // 内部结算：补 accountId + 打标记（合并版）
-            cleanDuplicateWeeklyTemplates(); // 清除重复周三/周四模板
+            _initSafe('迁移 v4_3', runDataMigration_v4_3);
+            _initSafe('迁移 归属', runEntityMigration);
+            _initSafe('迁移 账户初始余额', runBankAccountInitBalance);
+            _initSafe('迁移 开时初始余额', runCCBInitBalance);
+            _initSafe('迁移 账户 v2', runAccountMigration_v2);
+            _initSafe('清理 BDO→开时 记录', cleanBdoKaiInitRecords);  // 清除 v2 迁移写入的错误 BDO→开时 划转记录
+            _initSafe('修复 内部结算', runSettlementFix);   // 内部结算：补 accountId + 打标记（合并版）
+            _initSafe('清理 重复周模板', cleanDuplicateWeeklyTemplates); // 清除重复周三/周四模板
+
+            // 撤销/重做 + 操作日志：迁移之后立刻启动（迁移写入不算用户操作），且不受后面步骤出错影响
+            _initSafe('撤销/操作日志启动', initUndoRedo);
 
             const today = new Date().toISOString().split('T')[0];
             document.querySelectorAll('input[type="date"]').forEach(input => {
@@ -2363,7 +2380,7 @@
             });
             
             // 填充所有供应商下拉框
-            refreshAllSupplierDropdowns();
+            _initSafe('供应商下拉框', refreshAllSupplierDropdowns);
             
             // 全局禁止鼠标滚轮改变数字输入框的值
             document.addEventListener('wheel', function(e) {
@@ -2385,8 +2402,7 @@
                 }
             });
 
-            refreshCurrentTab();
-            initUndoRedo(); // 撤销/重做：放在初始化和数据迁移之后，迁移写入不算用户操作
+            _initSafe('刷新首页', refreshCurrentTab);
         };
 
         // ── 当前激活 tab，供 refreshCurrentTab() 判断 ──
@@ -2852,7 +2868,7 @@
             const toTs = to ? new Date(to + 'T23:59:59').getTime() : Infinity;
             return all.filter(e => {
                 if (e.ts < fromTs || e.ts > toTs) return false;
-                if (table && e.table !== table) return false;
+                if (table && e.key !== table) return false;
                 if (action && e.action !== action) return false;
                 if (kw) {
                     const hay = (e.summary + ' ' + e.source + ' ' + (e.raw ? '' : JSON.stringify(e.before || {}) + JSON.stringify(e.after || {}))).toLowerCase();
@@ -2873,9 +2889,10 @@
             }
             const tableSel = document.getElementById('audit_table');
             if (tableSel && tableSel.options.length <= 1) {
-                const labels = [...new Set(Object.values(UNDO_KEY_LABELS))];
-                tableSel.innerHTML = '<option value="">全部表 All</option>' + labels.map(l => `<option>${l}</option>`).join('');
+                tableSel.innerHTML = '<option value="">全部表 All</option>' + Object.keys(AUDIT_TABLE_OPTIONS)
+                    .map(k => `<option value="${k}">${AUDIT_TABLE_OPTIONS[k]}</option>`).join('');
             }
+            renderAuditStatus();
             el.innerHTML = '<p style="color:#999;">加载中… Loading…</p>';
             auditGetAll().then(all => {
                 const list = _auditFiltered(all);
@@ -2894,12 +2911,19 @@
                         <td style="padding:6px 8px;">${escapeHtmlAudit(e.summary || '')}${chText ? `<div style="font-size:12px;color:#ef6c00;">${chText}</div>` : ''}</td>
                         <td style="padding:6px 8px;white-space:nowrap;">
                             <button class="btn btn-secondary btn-sm" onclick="toggleAuditDetail(${e.id})">${open ? '收起' : '详情'}</button>
+                            ${e.raw ? '' : `<button class="btn btn-secondary btn-sm" onclick="jumpToAuditRecord(${e.id})" title="跳到这条记录所在的页面并高亮">📍 去看看</button>`}
                             ${e.raw ? '' : `<button class="btn btn-sm" style="background:#1565c0;color:#fff;" onclick="restoreAuditEntry(${e.id})">↩ 恢复这一条</button>`}
                         </td></tr>
                         ${open ? `<tr><td colspan="6" style="padding:8px 12px;background:#fafafa;">${_auditDetailHtml(e)}</td></tr>` : ''}`;
                 }).join('');
                 el.innerHTML = `<div style="margin-bottom:8px;color:#666;font-size:13px;">共 ${list.length} 条（日志总数 ${all.length}，保留最近 ${AUDIT_KEEP_DAYS} 天）</div>
-                    ${list.length === 0 ? '<p style="color:#999;">没有符合条件的记录 / No records</p>' : `
+                    ${list.length === 0 ? (all.length === 0
+                        ? `<div style="padding:16px;background:#fffde7;border:1px solid #fff59d;border-radius:8px;color:#5d4037;line-height:1.8;">
+                            📭 <b>还没有任何日志。</b><br>
+                            操作日志是从这个版本开始记录的，之前的操作没有留痕。<br>
+                            试一下：去「银行账户」或「备用金」新增 / 修改一条记录，再回到这里，就能看到刚才的操作。</div>`
+                        : `<div style="padding:16px;background:#f5f5f5;border-radius:8px;color:#555;">
+                            🔍 日志里有 ${all.length} 条，但<b>没有符合当前筛选条件的</b>。试试换个关键词，或点「清空筛选」。</div>`) : `
                     <div style="overflow-x:auto;"><table style="border-collapse:collapse;width:100%;">
                     <thead><tr style="background:#f1f3f5;text-align:left;">
                         <th style="padding:6px 8px;">时间 Time</th><th style="padding:6px 8px;">来源 Source</th>
@@ -2909,6 +2933,67 @@
                     ${list.length > _auditShowN ? `<div style="text-align:center;margin-top:10px;"><button class="btn btn-secondary" onclick="_auditShowN += 200; renderAuditLog();">显示更多 Show more（还有 ${list.length - _auditShowN} 条）</button></div>` : ''}`}`;
             }).catch(err => {
                 el.innerHTML = `<p style="color:#c62828;">⚠️ 操作日志读取失败：${escapeHtmlAudit(err.message || err)}</p>`;
+            });
+        }
+
+        // 表筛选：按存储 key 筛，名称写清楚，避免「银行账户」和「银行记录」混淆
+        const AUDIT_TABLE_OPTIONS = {
+            finance_bank: '银行记录（收支流水）', finance_bank_accounts: '银行账户（账户设置）',
+            finance_cash: '备用金记录', finance_checks: '支票', finance_suppliers: '供应商供货记录',
+            finance_supplier_mgmt: '供应商（供应商资料）', finance_prepay_records: '预充值流水',
+            finance_prepay_clients: '预充值客户', finance_cashflow: '现金流记录',
+            finance_cashflow_weekly: '每周固定款项', finance_cashflow_weekly_ovr: '每周固定款项(修改单次)',
+            finance_cashflow_weekly_excl: '每周固定款项(删除单次)', finance_inventory: '库存记录',
+            finance_sku: 'SKU', finance_categories: '分类', finance_cash_check: '备用金核对'
+        };
+
+        // 状态栏：告诉用户日志是否在正常记录；初始化出错时直接显示原因，方便截图排查
+        function renderAuditStatus() {
+            const el = document.getElementById('auditStatus');
+            if (!el) return;
+            const errs = window._initErrors || [];
+            const errHtml = errs.length ? `<div style="margin-top:6px;color:#c62828;font-size:13px;">⚠️ 打开页面时有 ${errs.length} 个步骤出错（不影响记日志，但请截图发给 Claude 排查）：<br>${errs.map(x => '• ' + escapeHtmlAudit(x)).join('<br>')}</div>` : '';
+            if (!_undoReady) {
+                el.innerHTML = `<div style="padding:10px 14px;background:#ffebee;border:1px solid #ef9a9a;border-radius:8px;color:#c62828;">❌ <b>操作日志没有启动</b>，现在的操作不会被记录。请刷新页面；仍不行请截图本页发给 Claude。${errHtml}</div>`;
+                return;
+            }
+            auditDb().then(() => {
+                el.innerHTML = `<div style="padding:10px 14px;background:#e8f5e9;border:1px solid #a5d6a7;border-radius:8px;color:#2e7d32;">✅ <b>正在记录</b>：之后每一次新增 / 修改 / 删除都会出现在下面。${errHtml}</div>`;
+            }).catch(err => {
+                el.innerHTML = `<div style="padding:10px 14px;background:#ffebee;border:1px solid #ef9a9a;border-radius:8px;color:#c62828;">❌ <b>浏览器不允许保存操作日志</b>（${escapeHtmlAudit((err && err.message) || err)}）。<br>常见原因：无痕/隐私模式，或浏览器设置禁止了网站存储。请用普通窗口打开。${errHtml}</div>`;
+            });
+        }
+
+        // 📍 去看看：跳到记录所在页面，找到那一行并高亮
+        const AUDIT_JUMP_TAB = {
+            finance_bank: 'bank', finance_bank_accounts: 'bank', finance_cash: 'cash', finance_checks: 'checks',
+            finance_suppliers: 'supplier', finance_supplier_mgmt: 'supplierMgmt', finance_prepay_records: 'prepay',
+            finance_prepay_clients: 'prepay', finance_cashflow: 'cashflow', finance_inventory: 'inventory', finance_sku: 'sku'
+        };
+        function jumpToAuditRecord(id) {
+            auditGetAll().then(all => {
+                const e = all.find(x => x.id === id);
+                if (!e) return;
+                const tab = AUDIT_JUMP_TAB[e.key];
+                if (!tab) { showToast('这类记录没有单独的页面可以跳转'); return; }
+                const exists = loadData(e.key).some(x => String(x.id) === e.recordId);
+                if (!exists) { alert('ℹ️ 这条记录现在已经不存在了（被删除了）。\n\n如需加回来，点「↩ 恢复这一条」。'); return; }
+                switchTab(tab);
+                setTimeout(() => {
+                    const pane = document.getElementById(tab);
+                    const re = new RegExp('\\(\\s*' + e.recordId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*[,)]');
+                    const btn = pane && [...pane.querySelectorAll('[onclick]')].find(b => re.test(b.getAttribute('onclick')));
+                    const row = btn && (btn.closest('tr') || btn.closest('div'));
+                    if (!row) {
+                        showToast('已跳到「' + (document.querySelector(`.tab[onclick="switchTab('${tab}')"]`)?.textContent.trim() || tab) + '」页，但这条被筛选或分页隐藏了：' + e.summary);
+                        return;
+                    }
+                    row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    const old = row.style.cssText;
+                    row.style.outline = '3px solid #ff9800';
+                    row.style.background = '#fff3e0';
+                    setTimeout(() => { row.style.cssText = old; }, 4000);
+                }, 150);
             });
         }
 
