@@ -582,7 +582,7 @@
         <div class="header" style="position:relative;">
             <h1>💰 财务管理系统 V4.3</h1>
             <p class="subtitle">Ken专用版 - 仓库/网店实体分账 & 内部结算 & 双币种 | 更新:2026-05-27</p>
-            <span id="app_version_badge" style="position:absolute;top:10px;right:14px;background:#1565c0;color:#fff;font-size:12px;font-weight:700;padding:3px 10px;border-radius:20px;letter-spacing:0.5px;opacity:0.85;">v2026.12.31-1</span>
+            <span id="app_version_badge" style="position:absolute;top:10px;right:14px;background:#1565c0;color:#fff;font-size:12px;font-weight:700;padding:3px 10px;border-radius:20px;letter-spacing:0.5px;opacity:0.85;">v2026.12.31-2</span>
         </div>
         
         <div class="tabs">
@@ -1528,82 +1528,6 @@
             <!-- 库存折现 -->
             <div id="inventory" class="tab-content">
                 <div id="bafangRoot"></div>
-                <details style="margin-top:24px;"><summary style="cursor:pointer;color:#888;">🗂️ 旧版库存折现记录（历史，已不计入经营净值）</summary>
-                <h2>📊 库存折现管理（旧版）</h2>
-                <div class="alert alert-info">
-                    
-                </div>
-                
-                <form id="inventoryForm" onsubmit="addInventory(event)">
-                    <div class="form-grid">
-                        <div class="form-group">
-                            <label>日期 *</label>
-                            <input type="date" id="inv_date" required>
-                        </div>
-                        <div class="form-group">
-                            <label>选择SKU *</label>
-                            <select id="inv_sku" required onchange="fillInventoryFromSKU()">
-                                <option value="">-- 选择商品 --</option>
-                            </select>
-                        </div>
-                        <div class="form-group">
-                            <label>商品名 *</label>
-                            <input type="text" id="inv_product" required readonly style="background:#f5f5f5;">
-                        </div>
-                        <div class="form-group">
-                            <label>规格 *</label>
-                            <input type="text" id="inv_spec" required readonly style="background:#f5f5f5;">
-                        </div>
-                        <div class="form-group">
-                            <label>完整捆数 *</label>
-                            <input type="number" id="inv_quantity" required oninput="calcInventoryValue()" placeholder="有货填数量,没货填0">
-                        </div>
-                        <div class="form-group">
-                            <label>单价/捆 * (₱)</label>
-                            <input type="number" step="0.01" id="inv_price" required readonly style="background:#f5f5f5;">
-                        </div>
-                        <div class="form-group">
-                            <label>折现金额 (₱)</label>
-                            <input type="number" step="0.01" id="inv_value" readonly style="background:#f5f5f5;">
-                        </div>
-                        <div class="form-group">
-                            <label>备注</label>
-                            <input type="text" id="inv_notes" placeholder="备注信息">
-                        </div>
-                    </div>
-                    <div class="btn-group">
-                        <button type="submit" class="btn btn-primary">💾 保存</button>
-                        <button type="button" class="btn btn-secondary" onclick="resetForm('inventoryForm')">🔄 清空</button>
-                    </div>
-                </form>
-                
-                <h3 style="margin-top: 30px;">库存统计</h3>
-                <div id="inventoryStats" class="stats-grid" style="margin-top: 20px;"></div>
-                
-                <h3 style="margin-top: 30px;">库存记录</h3>
-                <table class="data-table">
-                    <thead>
-                        <tr>
-                            <th>日期</th>
-                            <th>商品名</th>
-                            <th>规格</th>
-                            <th>完整捆数</th>
-                            <th>单价/捆</th>
-                            <th>折现金额</th>
-                            <th>备注</th>
-                            <th>操作</th>
-                        </tr>
-                    </thead>
-                    <tbody id="inventoryTable"></tbody>
-                    <tfoot>
-                        <tr style="font-weight: bold; background: #f5f5f5;">
-                            <td colspan="5">合计</td>
-                            <td id="inventoryTotal">0 ₱</td>
-                            <td colspan="2"></td>
-                        </tr>
-                    </tfoot>
-                </table>
-                </details>
             </div>
             
             <!-- 收支总览 -->
@@ -2455,9 +2379,6 @@
                     break;
                 case 'inventory':
                     renderBafang();
-                    refreshInventoryTable();
-                    refreshInventoryStats();
-                    refreshInventorySKUSelect();
                     break;
                 case 'supplierMgmt':
                     refreshSupplierMgmtTable();
@@ -2665,6 +2586,16 @@
             u.textContent = '↩ 撤销 Undo' + (_undoStack.length ? ` (${_undoStack.length})` : '');
             r.textContent = '↪ 重做 Redo' + (_redoStack.length ? ` (${_redoStack.length})` : '');
         }
+
+        // 全局：所有数字输入框禁止用鼠标滚轮、键盘上下键改数字（防止误改金额）
+        document.addEventListener('wheel', function (e) {
+            const t = e.target;
+            if (t && t.tagName === 'INPUT' && t.type === 'number' && document.activeElement === t) t.blur();
+        }, { passive: true });
+        document.addEventListener('keydown', function (e) {
+            const t = e.target;
+            if (t && t.tagName === 'INPUT' && t.type === 'number' && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) e.preventDefault();
+        });
 
         function initUndoRedo() {
             const bar = document.createElement('div');
@@ -3391,16 +3322,17 @@
             const inventoryValue = (draft.items || []).reduce((s, it) => s + _bfNum(it.qty) * _bfNum(it.price), 0);
             const pending = _bfNum(draft.pending && draft.pending.amount);
             const payablesTotal = (draft.payables || []).reduce((s, p) => s + _bfNum(p.amount), 0);
-            // 未兑现支票：收款人在「供应商管理」名单里的才算
-            const supplierNames = new Set(loadData(STORAGE_KEYS.supplierMgmt).map(s => s.name));
+            // 未兑现支票：默认全部计入；用户把某个收款人（如房租）移到「不计入」
+            const excludedPayees = new Set(draft.excludedPayees || []);
             const byPayee = (list) => {
                 const m = {};
-                list.forEach(c => { m[c.payee] = (m[c.payee] || 0) + Number(c.amount); });
-                return Object.keys(m).map(k => ({ payee: k, amount: m[k] })).sort((a, b) => b.amount - a.amount);
+                const n = {};
+                list.forEach(c => { m[c.payee] = (m[c.payee] || 0) + Number(c.amount); n[c.payee] = (n[c.payee] || 0) + 1; });
+                return Object.keys(m).map(k => ({ payee: k, amount: m[k], count: n[k] })).sort((a, b) => b.amount - a.amount);
             };
             const pendingChecks = loadData(STORAGE_KEYS.checks).filter(c => c.status === 'pending');
-            const counted = pendingChecks.filter(c => supplierNames.has(c.payee));
-            const excluded = pendingChecks.filter(c => !supplierNames.has(c.payee));
+            const counted = pendingChecks.filter(c => !excludedPayees.has(c.payee));
+            const excluded = pendingChecks.filter(c => excludedPayees.has(c.payee));
             const checks = counted.reduce((s, c) => s + Number(c.amount), 0);
             const assets = inventoryValue + bankBal + cashBal + pending;
             const liabilities = payablesTotal + checks;
@@ -3424,10 +3356,10 @@
         function bfSetItem(i, field, val) {
             const d = bfGetDraft();
             if (!d.items[i]) return;
-            d.items[i][field] = field === 'name' ? val.trim() : _bfNum(val);
+            d.items[i][field] = field === 'name' ? val.trim() : (String(val).trim() === '' ? '' : _bfNum(val));
             bfSaveDraft(d); renderBafang();
         }
-        function bfAddItem() { const d = bfGetDraft(); d.items.push({ name: '', qty: 0, price: 0 }); bfSaveDraft(d); renderBafang(); }
+        function bfAddItem() { const d = bfGetDraft(); d.items.push({ name: '', qty: '', price: '' }); bfSaveDraft(d); renderBafang(); }
         function bfDelItem(i) {
             const d = bfGetDraft();
             if (!confirm(`删除盘点行「${d.items[i]?.name || '(未命名)'}」？`)) return;
@@ -3436,14 +3368,29 @@
         function bfSetPayable(i, field, val) {
             const d = bfGetDraft();
             if (!d.payables[i]) return;
-            d.payables[i][field] = field === 'name' ? val.trim() : _bfNum(val);
+            d.payables[i][field] = field === 'name' ? val.trim() : (String(val).trim() === '' ? '' : _bfNum(val));
             bfSaveDraft(d); renderBafang();
         }
-        function bfAddPayable() { const d = bfGetDraft(); d.payables.push({ name: '', amount: 0 }); bfSaveDraft(d); renderBafang(); }
+        function bfAddPayable() { const d = bfGetDraft(); d.payables.push({ name: '', amount: '' }); bfSaveDraft(d); renderBafang(); }
         function bfDelPayable(i) {
             const d = bfGetDraft();
             if (!confirm(`删除货款行「${d.payables[i]?.name || '(未命名)'}」？`)) return;
             d.payables.splice(i, 1); bfSaveDraft(d); renderBafang();
+        }
+        // 只允许输入数字和一个小数点（粘贴带逗号的金额会自动去掉逗号）
+        function bfNumOnly(el) {
+            let v = el.value.replace(/,/g, '').replace(/[^\d.]/g, '');
+            const i = v.indexOf('.');
+            if (i !== -1) v = v.slice(0, i + 1) + v.slice(i + 1).replace(/\./g, '');
+            if (v !== el.value) el.value = v;
+        }
+        function bfTogglePayee(payee, exclude) {
+            const d = bfGetDraft();
+            const set = new Set(d.excludedPayees || []);
+            if (exclude) set.add(payee); else set.delete(payee);
+            d.excludedPayees = [...set];
+            bfSaveDraft(d); renderBafang();
+            showToast(exclude ? `「${payee}」的支票已改为不计入` : `「${payee}」的支票已改为计入`);
         }
         function bfSetPending(val) {
             const d = bfGetDraft();
@@ -3539,23 +3486,29 @@
             const pos = r.net >= 0;
             const warn = (txt) => `<div style="font-size:12px;color:#e65100;background:#fff3e0;border-radius:4px;padding:2px 6px;margin-top:2px;display:inline-block;">⚠️ ${txt}</div>`;
             const inputCss = 'padding:4px 6px;border:1px solid #ccc;border-radius:4px;font-size:14px;';
+            const _bv = v => (v === 0 || v === '0' || v == null || v === '') ? '' : v; // 0 显示为空白
+            const NUM = `type="text" inputmode="decimal" autocomplete="off" oninput="bfNumOnly(this)"`; // 文本框：滚轮/上下键不会改数字
             const row = (label, val, src, extra) => `<tr><td style="padding:7px 8px;">${label}${extra || ''}</td>
                 <td style="padding:7px 8px;text-align:right;font-weight:600;white-space:nowrap;">${val}</td>
                 <td style="padding:7px 8px;font-size:12px;color:#888;white-space:nowrap;">${src}</td></tr>`;
 
             const itemsRows = d.items.map((it, i) => `<tr>
                 <td style="padding:4px;"><input style="${inputCss}width:100%;" value="${_bfEsc(it.name)}" placeholder="品名" onchange="bfSetItem(${i},'name',this.value)"></td>
-                <td style="padding:4px;"><input style="${inputCss}width:90px;text-align:right;" type="number" step="any" value="${it.qty}" onchange="bfSetItem(${i},'qty',this.value)"></td>
-                <td style="padding:4px;"><input style="${inputCss}width:100px;text-align:right;" type="number" step="any" value="${it.price}" onchange="bfSetItem(${i},'price',this.value)"></td>
+                <td style="padding:4px;"><input style="${inputCss}width:90px;text-align:right;" ${NUM} value="${_bv(it.qty)}" onchange="bfSetItem(${i},'qty',this.value)"></td>
+                <td style="padding:4px;"><input style="${inputCss}width:100px;text-align:right;" ${NUM} value="${_bv(it.price)}" onchange="bfSetItem(${i},'price',this.value)"></td>
                 <td style="padding:4px 8px;text-align:right;white-space:nowrap;">${_bfMoney(_bfNum(it.qty) * _bfNum(it.price))}</td>
                 <td style="padding:4px;"><button class="btn btn-sm" style="background:#ffebee;color:#c62828;" onclick="bfDelItem(${i})">删</button></td></tr>`).join('');
 
             const payRows = d.payables.map((p, i) => `<tr>
                 <td style="padding:4px 8px;"><input style="${inputCss}width:100%;" value="${_bfEsc(p.name)}" placeholder="如：某某货款" onchange="bfSetPayable(${i},'name',this.value)"></td>
-                <td style="padding:4px 8px;text-align:right;"><input style="${inputCss}width:130px;text-align:right;" type="number" step="any" value="${p.amount}" onchange="bfSetPayable(${i},'amount',this.value)"></td>
+                <td style="padding:4px 8px;text-align:right;"><input style="${inputCss}width:130px;text-align:right;" ${NUM} value="${_bv(p.amount)}" onchange="bfSetPayable(${i},'amount',this.value)"></td>
                 <td style="padding:4px 8px;"><button class="btn btn-sm" style="background:#ffebee;color:#c62828;" onclick="bfDelPayable(${i})">删</button></td></tr>`).join('');
 
-            const chkList = (arr) => arr.map(c => `<div style="display:flex;justify-content:space-between;gap:12px;"><span>${_bfEsc(c.payee)}</span><span>${_bfMoney(c.amount)}</span></div>`).join('') || '<div style="color:#999;">（无）</div>';
+            const _jsArg = s => _bfEsc(JSON.stringify(String(s)));
+            const chkList = (arr, isExcluded) => arr.map(c => `<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;padding:3px 0;border-bottom:1px solid #f0f0f0;">
+                    <span>${_bfEsc(c.payee)} <span style="font-size:11px;color:#999;">(${c.count}张)</span></span>
+                    <span style="white-space:nowrap;">${_bfMoney(c.amount)}
+                        <button class="btn btn-sm" style="margin-left:6px;${isExcluded ? 'background:#e8f5e9;color:#2e7d32;' : 'background:#eceff1;color:#555;'}" onclick="bfTogglePayee(${_jsArg(c.payee)}, ${!isExcluded})">${isExcluded ? '← 改为计入' : '不计入 →'}</button></span></div>`).join('') || '<div style="color:#999;">（无）</div>';
 
             const histRows = monthly.slice().reverse().map((m, idx, arr) => {
                 const before = arr[idx + 1];
@@ -3601,7 +3554,7 @@
                   <tr><td style="padding:7px 8px;">🛒 待提款（TikTok / Shopee）
                         <div style="font-size:12px;color:#888;">${r.pendingDate ? `${r.pendingDate} 更新` : '还没填'}</div>
                         ${pendAge == null ? '' : pendAge > BF_PENDING_STALE_DAYS ? warn(`已经 ${pendAge} 天没更新`) : ''}</td>
-                      <td style="padding:7px 8px;text-align:right;"><input style="${inputCss}width:140px;text-align:right;font-weight:600;" type="number" step="any" value="${r.pending}" onchange="bfSetPending(this.value)"></td>
+                      <td style="padding:7px 8px;text-align:right;"><input style="${inputCss}width:140px;text-align:right;font-weight:600;" ${NUM} value="${_bv(r.pending)}" onchange="bfSetPending(this.value)"></td>
                       <td style="padding:7px 8px;font-size:12px;color:#888;">手填</td></tr>
                 </table>
               </div>
@@ -3614,14 +3567,14 @@
                       <span style="float:right;font-weight:600;">货款小计 ${_bfMoney(r.payablesTotal)}</span></td></tr>
                 </table>
                 <div style="border-top:1px dashed #ddd;margin-top:10px;padding-top:8px;">
-                  <div style="display:flex;justify-content:space-between;"><span>🧾 未兑现支票（只算开给供应商的）</span><b>${_bfMoney(r.checks)}</b></div>
-                  <div style="font-size:12px;color:#888;">自动：收款人在「供应商管理」名单里的才算</div>
+                  <div style="display:flex;justify-content:space-between;"><span>🧾 未兑现支票</span><b>${_bfMoney(r.checks)}</b></div>
+                  <div style="font-size:12px;color:#888;">自动从「支票管理」汇总；默认全部计入，房租这类不算欠款的，点开明细移到「不计入」</div>
                   <details style="margin-top:6px;font-size:13px;"><summary style="cursor:pointer;color:#1565c0;">查看明细（计入 ${r.checksCounted.length} 家 / 不计入 ${r.checksExcluded.length} 家）</summary>
                     <div style="display:flex;gap:30px;flex-wrap:wrap;margin-top:6px;">
-                      <div style="min-width:220px;"><b style="color:#c62828;">✅ 计入</b>${chkList(r.checksCounted)}</div>
-                      <div style="min-width:220px;color:#888;"><b>⛔ 不计入（不是供应商，如房租）</b>${chkList(r.checksExcluded)}</div>
+                      <div style="flex:1;min-width:300px;"><b style="color:#c62828;">✅ 计入</b>${chkList(r.checksCounted, false)}</div>
+                      <div style="flex:1;min-width:300px;color:#888;"><b>⛔ 不计入（如房租）</b>${chkList(r.checksExcluded, true)}</div>
                     </div>
-                    <div style="font-size:12px;color:#888;margin-top:4px;">某个收款人分错了 → 到「供应商管理」里添加或删除这个名字。</div>
+                    <div style="font-size:12px;color:#888;margin-top:4px;">按收款人设置：以后开给同一个收款人的支票会自动沿用这个选择。这里只决定算不算进净值，不会改动或删除支票本身。</div>
                   </details>
                 </div>
               </div>
@@ -6835,6 +6788,7 @@
         
         /* ========== MODULE: INVENTORY START ========== */
         function refreshInventorySKUSelect() {
+            if (!document.getElementById('inv_sku')) return; // 旧版库存折现界面已删除（数据保留）
             const skus = loadData(STORAGE_KEYS.sku).sort((a, b) => 
                 a.product.localeCompare(b.product)
             );
@@ -6948,6 +6902,7 @@
         }
         
         function refreshInventoryTable() {
+            if (!document.getElementById('inv_sku')) return; // 旧版库存折现界面已删除（数据保留）
             const inventory = loadData(STORAGE_KEYS.inventory);
             
             // 只显示最新记录
@@ -6985,6 +6940,7 @@
         }
         
         function refreshInventoryStats() {
+            if (!document.getElementById('inv_sku')) return; // 旧版库存折现界面已删除（数据保留）
             const inventory = loadData(STORAGE_KEYS.inventory);
             const currentInventory = inventory.filter(item => item.isLatest === true);
             const total = currentInventory.reduce((sum, item) => sum + item.value, 0);
