@@ -697,7 +697,7 @@
         <aside class="nr-sidebar" id="nrSidebar">
             <div class="nr-brand">NR财务管理系统</div>
             <nav id="nrNav"></nav>
-            <div class="nr-sidebar-foot"><span id="app_version_badge">v2027.01.02-4</span></div>
+            <div class="nr-sidebar-foot"><span id="app_version_badge">v2027.01.02-5</span></div>
         </aside>
 
         <div class="content">
@@ -1034,6 +1034,7 @@
                                  <option value="自营">自营</option>
                                  <option value="代发">代发</option>
                                  <option value="客户预充值">客户预充值</option>
+                                 <option value="收回垫付">收回垫付（别人还我之前垫的钱）</option>
                             </select>
                         </div>
                         <div class="form-group" id="bank_prepay_client_group" style="display:none;">
@@ -5222,7 +5223,8 @@
             const type = document.getElementById('bank_type').value;
             const businessType = type === '收入' ? document.getElementById('bank_business_type').value : '';
             // 分类（用途）：支出必填，收入选填（收回垫付时选）；成本分类按分类自动判断
-            const bankCategory = (type === '支出' || type === '收入') ? (document.getElementById('bank_cost_category').value || '') : '';
+            const bankCategory = (type === '收入' && businessType === '收回垫付') ? '收回垫付'
+                : (type === '支出' || type === '收入') ? (document.getElementById('bank_cost_category').value || '') : '';
             const costCategory = type === '支出' ? legacyCostCategory(catGroupOf(bankCategory)) : '';
             const bankParty = catGroupOf(bankCategory) === '代付垫付' ? (document.getElementById('bank_party')?.value || '').trim() : '';
             // 从所选账户读取币种
@@ -5670,12 +5672,16 @@
             applyBankPrepayFieldMode();
             populateCategorySelects();
             const _bcl = document.getElementById('bank_cost_category_label');
-            if (_bcl) _bcl.textContent = type === '收入' ? '分类（选填，收回垫付时选）' : '分类 *';
+            if (_bcl) _bcl.textContent = type === '收入' ? '分类（选填）' : '分类 *';
+            if (type === '收入' && businessTypeSelect.value === '收回垫付') costCategoryGroup.style.display = 'none';
             updatePartyField('bank');
         }
 
         function onBankBusinessTypeChange() {
             const btype = document.getElementById('bank_business_type').value;
+            { const g = document.getElementById('bank_cost_category_group');
+              if (g && document.getElementById('bank_type')?.value === '收入') g.style.display = btype === '收回垫付' ? 'none' : 'block';
+              updatePartyField('bank'); }
             const prepayClientGroup = document.getElementById('bank_prepay_client_group');
             if (!prepayClientGroup) return;
             if (btype === '客户预充值') {
@@ -6505,7 +6511,8 @@
         }
         // 「替谁垫付 / 谁还的」输入框：分类属于代付垫付时显示
         function updatePartyField(prefix) {
-            const cat = document.getElementById(prefix === 'cash' ? 'cash_category' : 'bank_cost_category')?.value || '';
+            let cat = document.getElementById(prefix === 'cash' ? 'cash_category' : 'bank_cost_category')?.value || '';
+            if (prefix === 'bank' && document.getElementById('bank_type')?.value === '收入' && document.getElementById('bank_business_type')?.value === '收回垫付') cat = '收回垫付';
             const grp = document.getElementById(prefix + '_party_group');
             const input = document.getElementById(prefix + '_party');
             if (!grp || !input) return;
@@ -7431,7 +7438,7 @@
             const now = new Date();
             const thisMonthBank = phpBank.filter(b => {
                 const d = new Date(b.date);
-                return b.type === '收入' && d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear();
+                return b.type === '收入' && b.businessType !== '收回垫付' && d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear(); // 收回垫付不是营业收入
             });
             const monthIncome = thisMonthBank.reduce((sum, b) => sum + Number(b.amount), 0);
             
@@ -8346,7 +8353,7 @@
             const currentYear = now.getFullYear();
             const monthlyIncome = phpBank.filter(b => {
                 const itemDate = new Date(b.date);
-                return b.type === '收入' && 
+                return b.type === '收入' && b.businessType !== '收回垫付' && // 收回垫付不是营业收入
                        itemDate.getMonth() === currentMonth && 
                        itemDate.getFullYear() === currentYear;
             });
