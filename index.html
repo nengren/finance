@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>💰</text></svg>">
-    <title>财务管理系统 V4.3 - Ken专用版</title>
+    <title>NR财务管理系统</title>
     <style>
         /* ========== MODULE: STYLES START ========== */
         * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -572,6 +572,115 @@
             -moz-appearance: textfield;
         }
         
+
+        /* ========== NR 主题（苹果风格）START ========== */
+        :root {
+            --nr-bg: #f5f5f7; --nr-card: #ffffff; --nr-text: #1d1d1f; --nr-text-2: #6e6e73; --nr-text-3: #86868b;
+            --nr-line: #e5e5ea; --nr-accent: #0071e3; --nr-accent-soft: rgba(0,113,227,0.10);
+            --nr-green: #1a8e3c; --nr-red: #d70015; --nr-orange: #c93400;
+            --nr-shadow: 0 1px 2px rgba(0,0,0,0.04), 0 6px 20px rgba(0,0,0,0.05);
+            --nr-radius: 18px;
+        }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro Display', 'PingFang SC', 'Helvetica Neue', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+            background: var(--nr-bg); color: var(--nr-text); padding: 0;
+            -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale;
+            font-feature-settings: 'tnum' 1;
+        }
+        .container {
+            max-width: none; margin: 0; background: transparent; border-radius: 0; box-shadow: none; overflow: visible;
+            display: grid; grid-template-columns: 236px minmax(0, 1fr); min-height: 100vh;
+        }
+        /* 侧边栏 */
+        .nr-sidebar {
+            position: sticky; top: 0; height: 100vh; overflow-y: auto;
+            background: rgba(242,242,247,0.85); backdrop-filter: saturate(180%) blur(20px); -webkit-backdrop-filter: saturate(180%) blur(20px);
+            border-right: 1px solid var(--nr-line); padding: 22px 12px 16px; display: flex; flex-direction: column;
+        }
+        .nr-brand { font-size: 17px; font-weight: 600; letter-spacing: -0.01em; padding: 4px 10px 18px; color: var(--nr-text); }
+        .nr-brand small { display: block; font-size: 11px; font-weight: 400; color: var(--nr-text-3); margin-top: 2px; letter-spacing: 0; }
+        .nr-group { font-size: 11px; font-weight: 600; color: var(--nr-text-3); padding: 14px 10px 4px; letter-spacing: 0.02em; }
+        .nr-item {
+            display: flex; align-items: center; gap: 10px; width: 100%; border: none; background: transparent; cursor: pointer;
+            padding: 7px 10px; border-radius: 8px; font-size: 14px; color: var(--nr-text); text-align: left; font-family: inherit;
+            transition: background 0.15s;
+        }
+        .nr-item svg { width: 18px; height: 18px; flex: none; stroke: var(--nr-accent); fill: none; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+        .nr-item:hover { background: rgba(0,0,0,0.05); }
+        .nr-item.active { background: var(--nr-accent); color: #fff; }
+        .nr-item.active svg { stroke: #fff; }
+        .nr-sidebar-foot { margin-top: auto; padding: 14px 10px 0; font-size: 11px; color: var(--nr-text-3); }
+        #app_version_badge { font-family: ui-monospace, 'SF Mono', Menlo, monospace; }
+        /* 手机：侧边栏收起 */
+        .nr-topbar { display: none; }
+        @media (max-width: 900px) {
+            .container { grid-template-columns: 1fr; }
+            .nr-sidebar { position: fixed; left: 0; top: 0; z-index: 10000; width: 260px; transform: translateX(-100%); transition: transform 0.25s; box-shadow: 0 0 40px rgba(0,0,0,0.2); background: #f2f2f7; }
+            .nr-sidebar.open { transform: translateX(0); }
+            .nr-topbar { display: flex; align-items: center; gap: 12px; position: sticky; top: 0; z-index: 900; padding: 12px 16px;
+                background: rgba(245,245,247,0.85); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); border-bottom: 1px solid var(--nr-line); font-weight: 600; }
+            .nr-topbar button { border: none; background: transparent; font-size: 22px; cursor: pointer; color: var(--nr-accent); }
+        }
+        /* 内容区 */
+        .content { padding: 34px 44px 80px; max-width: 1320px; width: 100%; min-height: 100vh; }
+        @media (max-width: 900px) { .content { padding: 20px 16px 80px; } }
+        .tab-content.active { animation: nrFade 0.25s ease; }
+        @keyframes nrFade { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+        .tab-content h2 { font-size: 30px; font-weight: 700; letter-spacing: -0.025em; color: var(--nr-text); margin-bottom: 20px; }
+        .tab-content h3 { font-size: 19px; font-weight: 600; letter-spacing: -0.01em; color: var(--nr-text); }
+        /* 页内分段切换（合并页面用） */
+        .nr-seg { display: inline-flex; background: #e3e3e8; border-radius: 10px; padding: 3px; margin-bottom: 22px; gap: 2px; }
+        .nr-seg button { border: none; background: transparent; padding: 7px 18px; border-radius: 8px; font-size: 13px; font-weight: 500; color: var(--nr-text); cursor: pointer; font-family: inherit; }
+        .nr-seg button.active { background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,0.12), 0 1px 1px rgba(0,0,0,0.04); }
+        .nr-seg:empty { display: none; }
+        /* 卡片 */
+        .dashboard-section, .currency-block, .profit-analysis {
+            background: var(--nr-card) !important; border: none !important; border-radius: var(--nr-radius) !important; box-shadow: var(--nr-shadow) !important;
+        }
+        .dashboard-section { padding: 24px 26px; }
+        .stat-card, .stats-grid > div[style*="gradient"] {
+            background: var(--nr-card) !important; color: var(--nr-text) !important; border-radius: var(--nr-radius) !important;
+            box-shadow: var(--nr-shadow) !important; border: none !important;
+        }
+        .stat-card *, .stats-grid > div[style*="gradient"] * { color: inherit; }
+        .stat-card-label { color: var(--nr-text-2) !important; font-size: 13px !important; font-weight: 500; opacity: 1 !important; }
+        .stat-card-value { color: var(--nr-text) !important; font-weight: 600 !important; letter-spacing: -0.02em; }
+        .stat-card-subtitle { color: var(--nr-text-3) !important; opacity: 1 !important; }
+        .stat-card.green .stat-card-value { color: var(--nr-green) !important; }
+        .stat-card.orange .stat-card-value { color: var(--nr-orange) !important; }
+        .stat-card.blue .stat-card-value { color: var(--nr-accent) !important; }
+        /* 按钮：胶囊形 */
+        .btn { border-radius: 980px !important; font-weight: 500; letter-spacing: -0.005em; box-shadow: none !important; transform: none !important; font-family: inherit; }
+        .btn-primary { background: var(--nr-accent) !important; color: #fff !important; }
+        .btn-primary:hover { background: #0077ed !important; }
+        .btn-secondary { background: #e8e8ed !important; color: var(--nr-text) !important; }
+        .btn-secondary:hover { background: #dcdce1 !important; }
+        .btn-success { background: #1d1d1f !important; color: #fff !important; }
+        .btn-success:hover { background: #3a3a3c !important; }
+        .btn-danger { background: #fff0f0 !important; color: var(--nr-red) !important; }
+        .btn-danger:hover { background: #ffe0e0 !important; }
+        .btn-warning { background: #fff4e5 !important; color: var(--nr-orange) !important; }
+        /* 输入框 */
+        .form-group label { color: var(--nr-text-2); font-weight: 500; font-size: 13px; }
+        input[type="text"], input[type="number"], input[type="date"], input[type="month"], input[type="search"], input:not([type]), select, textarea {
+            border: 1px solid #d2d2d7; border-radius: 10px; background: #fff; color: var(--nr-text); font-family: inherit;
+        }
+        .form-group input, .form-group select, .form-group textarea { padding: 10px 12px; border-radius: 10px; border-color: #d2d2d7; }
+        input:focus, select:focus, textarea:focus { outline: none; border-color: var(--nr-accent) !important; box-shadow: 0 0 0 4px rgba(0,113,227,0.18) !important; }
+        /* 表格 */
+        .data-table { background: var(--nr-card); border-radius: 14px; overflow: hidden; box-shadow: var(--nr-shadow); border: none; }
+        .data-table th { background: #fafafc !important; color: var(--nr-text-3) !important; font-weight: 500 !important; font-size: 12px !important; border-bottom: 1px solid var(--nr-line) !important; }
+        .data-table td { border-bottom: 1px solid #f0f0f3 !important; color: var(--nr-text); }
+        .data-table tr:hover { background: #f8f8fa !important; }
+        /* 提示条 */
+        .alert { border: none !important; border-radius: 12px !important; }
+        .alert-info { background: #eef5ff !important; color: #1d1d1f !important; }
+        .alert.nr-empty { display: none !important; }
+        /* 浮动按钮 */
+        #undo_bar button { background: rgba(255,255,255,0.92) !important; color: var(--nr-accent) !important; border: 1px solid var(--nr-line) !important;
+            backdrop-filter: blur(20px); box-shadow: 0 4px 16px rgba(0,0,0,0.08) !important; }
+        body #undo_bar button:disabled { color: #aeaeb2 !important; background: rgba(255,255,255,0.75) !important; box-shadow: 0 2px 8px rgba(0,0,0,0.04) !important; }
+        /* ========== NR 主题 END ========== */
     </style>
     <!-- SheetJS（Excel导出）改为点击导出时才加载，见 ensureXLSX()；页面打开不再依赖外网 -->
 </head>
@@ -579,35 +688,15 @@
     <div id="exportReminder"></div>
     <div class="container">
         <!-- ========== MODULE: HTML_STRUCTURE START ========== -->
-        <div class="header" style="position:relative;">
-            <h1>💰 财务管理系统 V4.3</h1>
-            <p class="subtitle">Ken专用版 - 仓库/网店实体分账 & 内部结算 & 双币种 | 更新:2026-05-27</p>
-            <span id="app_version_badge" style="position:absolute;top:10px;right:14px;background:#1565c0;color:#fff;font-size:12px;font-weight:700;padding:3px 10px;border-radius:20px;letter-spacing:0.5px;opacity:0.85;">v2027.01.02-1</span>
-        </div>
-        
-        <div class="tabs">
-            <div class="tab-row">
-                <button class="tab active" onclick="switchTab('dashboard')">📈 首页</button>
-                <button class="tab" onclick="switchTab('cash')">💵 备用金</button>
-                <button class="tab" onclick="switchTab('cashCheck')">🔍 核对</button>
-                <button class="tab" onclick="switchTab('bank')">🏦 银行账户</button>
-                <button class="tab" onclick="switchTab('cashflow')">💰 现金流</button>
-                <button class="tab" onclick="switchTab('checks')">📋 支票管理</button>
-                <button class="tab" onclick="switchTab('checkWriter')">✍️ 支票书写</button>
-            </div>
-            <div class="tab-row">
-                <button class="tab" onclick="switchTab('inventory')">📊 八方来财</button>
-                <button class="tab" onclick="switchTab('supplier')">📦 供应商供货</button>
-                <button class="tab" onclick="switchTab('sku')">🗂️ SKU库</button>
-                <button class="tab" onclick="switchTab('supplierMgmt')">👥 供应商管理</button>
-                <button class="tab" onclick="switchTab('overview')">📈 收支总览</button>
-                <button class="tab" onclick="switchTab('export')">📤 导出报表</button>
-                <button class="tab" onclick="switchTab('prepay')">💳 客户预充值</button>
-                <button class="tab" onclick="switchTab('audit')">📜 操作日志</button>
-            </div>
-        </div>
-        
+        <aside class="nr-sidebar" id="nrSidebar">
+            <div class="nr-brand">NR财务管理系统</div>
+            <nav id="nrNav"></nav>
+            <div class="nr-sidebar-foot"><span id="app_version_badge">v2027.01.02-2</span></div>
+        </aside>
+
         <div class="content">
+            <div class="nr-topbar"><button onclick="nrToggleSidebar()" aria-label="菜单">☰</button><span>NR财务管理系统</span></div>
+            <div class="nr-seg" id="nrSeg"></div>
             <!-- Dashboard -->
             <div id="dashboard" class="tab-content active">
                 <!-- 支票到期提醒区域 -->
@@ -2324,6 +2413,7 @@
             _initSafe('长期备份', ltSnapshotIfNeeded); // 第2层：每天一份长期备份
             _initSafe('导出提醒', renderExportReminder); // 第3层：超过15天没导出就提醒
             _initSafe('离线缓存', initOfflineCache);      // 打开秒开：页面存在本机
+            _initSafe('侧边栏导航', () => { nrRenderNav(_currentTab || 'dashboard'); nrHideEmptyAlerts(); });
 
             const today = new Date().toISOString().split('T')[0];
             document.querySelectorAll('input[type="date"]').forEach(input => {
@@ -2437,8 +2527,78 @@
             _refreshTabContent(_currentTab);
         }
 
+        // ========== 侧边栏分组导航 START ==========
+        // 分组：概览 / 资金 / 往来 / 数据；合并页面用页内分段切换（tab id 不变，功能不变）
+        const NR_ICONS = {
+            home: '<path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/>',
+            chart: '<path d="M4 19h16"/><path d="M6 16l4-5 3 3 5-7"/>',
+            bank: '<path d="M3 9l9-5 9 5"/><path d="M5 10v8M9.5 10v8M14.5 10v8M19 10v8"/><path d="M3 20h18"/>',
+            cash: '<rect x="3" y="6" width="18" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/>',
+            flow: '<path d="M4 8h13l-3-3"/><path d="M20 16H7l3 3"/>',
+            check: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 10h6M7 14h10"/>',
+            truck: '<path d="M3 6h11v10H3z"/><path d="M14 10h4l3 3v3h-7"/><circle cx="7" cy="18" r="1.6"/><circle cx="17" cy="18" r="1.6"/>',
+            users: '<circle cx="9" cy="8" r="3.2"/><path d="M3 19c0-3.3 2.7-5.5 6-5.5s6 2.2 6 5.5"/><path d="M16 5.5a3 3 0 010 6M21 19c0-2.6-1.6-4.6-4-5.3"/>',
+            list: '<path d="M8 6h12M8 12h12M8 18h12"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/>',
+            download: '<path d="M12 4v11"/><path d="M7 10l5 5 5-5"/><path d="M4 20h16"/>',
+            history: '<path d="M3 12a9 9 0 103-6.7"/><path d="M3 4v4h4"/><path d="M12 8v4l3 2"/>'
+        };
+        const NR_NAV = [
+            { group: '概览', items: [
+                { label: '首页', icon: 'home', tabs: [['dashboard', '首页']] },
+                { label: '八方来财', icon: 'chart', tabs: [['inventory', '八方来财']] }
+            ]},
+            { group: '资金', items: [
+                { label: '银行账户', icon: 'bank', tabs: [['bank', '银行账户']] },
+                { label: '备用金', icon: 'cash', tabs: [['cash', '备用金记录'], ['cashCheck', '核对']] },
+                { label: '现金流', icon: 'flow', tabs: [['cashflow', '现金流']] },
+                { label: '支票', icon: 'check', tabs: [['checks', '支票管理'], ['checkWriter', '支票书写']] }
+            ]},
+            { group: '往来', items: [
+                { label: '供应商', icon: 'truck', tabs: [['supplier', '供货记录'], ['supplierMgmt', '供应商资料'], ['sku', '商品(SKU)']] },
+                { label: '客户预充值', icon: 'users', tabs: [['prepay', '客户预充值']] }
+            ]},
+            { group: '数据', items: [
+                { label: '收支总览', icon: 'list', tabs: [['overview', '收支总览']] },
+                { label: '导出与备份', icon: 'download', tabs: [['export', '导出与备份']] },
+                { label: '操作日志', icon: 'history', tabs: [['audit', '操作日志']] }
+            ]}
+        ];
+        function _nrFindItem(tab) {
+            for (const g of NR_NAV) for (const it of g.items) if (it.tabs.some(t => t[0] === tab)) return it;
+            return null;
+        }
+        function nrTabLabel(tab) {
+            const it = _nrFindItem(tab);
+            if (!it) return tab;
+            const t = it.tabs.find(x => x[0] === tab);
+            return it.tabs.length > 1 ? `${it.label} · ${t[1]}` : it.label;
+        }
+        function nrRenderNav(tab) {
+            const nav = document.getElementById('nrNav');
+            const cur = _nrFindItem(tab);
+            if (nav) {
+                nav.innerHTML = NR_NAV.map(g => `<div class="nr-group">${g.group}</div>` + g.items.map(it =>
+                    `<button class="nr-item${it === cur ? ' active' : ''}" onclick="switchTab('${it.tabs[0][0]}'); nrCloseSidebar();">
+                        <svg viewBox="0 0 24 24">${NR_ICONS[it.icon]}</svg><span>${it.label}</span></button>`).join('')).join('');
+            }
+            const seg = document.getElementById('nrSeg');
+            if (seg) {
+                seg.innerHTML = cur && cur.tabs.length > 1
+                    ? cur.tabs.map(t => `<button class="${t[0] === tab ? 'active' : ''}" onclick="switchTab('${t[0]}')">${t[1]}</button>`).join('')
+                    : '';
+            }
+        }
+        function nrToggleSidebar() { document.getElementById('nrSidebar')?.classList.toggle('open'); }
+        function nrCloseSidebar() { document.getElementById('nrSidebar')?.classList.remove('open'); }
+        // 隐藏内容为空的提示条（页面里有几个空的浅蓝色条）
+        function nrHideEmptyAlerts() {
+            document.querySelectorAll('.alert').forEach(a => { if (!a.textContent.trim()) a.classList.add('nr-empty'); });
+        }
+        // ========== 侧边栏分组导航 END ==========
+
         function switchTab(tabName) {
             _currentTab = tabName;
+            nrRenderNav(tabName);
             document.querySelectorAll('.tab').forEach(tab => tab.classList.remove('active'));
             document.querySelectorAll('.tab').forEach(tab => {
                 if (tab.getAttribute('onclick') === `switchTab('${tabName}')`) {
@@ -2950,7 +3110,7 @@
                     const btn = pane && [...pane.querySelectorAll('[onclick]')].find(b => re.test(b.getAttribute('onclick')));
                     const row = btn && (btn.closest('tr') || btn.closest('div'));
                     if (!row) {
-                        showToast('已跳到「' + (document.querySelector(`.tab[onclick="switchTab('${tab}')"]`)?.textContent.trim() || tab) + '」页，但这条被筛选或分页隐藏了：' + e.summary);
+                        showToast('已跳到「' + nrTabLabel(tab) + '」页，但这条被筛选或分页隐藏了：' + e.summary);
                         return;
                     }
                     row.scrollIntoView({ behavior: 'smooth', block: 'center' });
