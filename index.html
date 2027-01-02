@@ -697,7 +697,7 @@
         <aside class="nr-sidebar" id="nrSidebar">
             <div class="nr-brand">NR财务管理系统</div>
             <nav id="nrNav"></nav>
-            <div class="nr-sidebar-foot"><span id="app_version_badge">v2027.01.02-3</span></div>
+            <div class="nr-sidebar-foot"><span id="app_version_badge">v2027.01.02-5</span></div>
         </aside>
 
         <div class="content">
@@ -1034,6 +1034,7 @@
                                  <option value="自营">自营</option>
                                  <option value="代发">代发</option>
                                  <option value="客户预充值">客户预充值</option>
+                                 <option value="收回垫付">收回垫付（别人还我之前垫的钱）</option>
                             </select>
                         </div>
                         <div class="form-group" id="bank_prepay_client_group" style="display:none;">
@@ -1043,14 +1044,18 @@
                             </select>
                         </div>
                         <div class="form-group" id="bank_cost_category_group" style="display:none;">
-                            <label>成本分类 *</label>
-                            <select id="bank_cost_category">
+                            <label id="bank_cost_category_label">分类 *</label>
+                            <select id="bank_cost_category" onchange="updatePartyField('bank')">
                                 <option value="">请选择...</option>
                                 <option value="固定资产">固定资产</option>
                                 <option value="商品成本">商品成本</option>
                                 <option value="变动成本">变动成本</option>
                                 <option value="固定运营成本">固定运营成本</option>
                             </select>
+                        </div>
+                        <div class="form-group" id="bank_party_group" style="display:none;">
+                            <label id="bank_party_label">替谁垫付 *</label>
+                            <input type="text" id="bank_party" placeholder="如：宏程" autocomplete="off">
                         </div>
                         <div class="form-group">
                             <label id="bank_amount_label">金额 *</label>
@@ -1225,8 +1230,8 @@
                             </select>
                         </div>
                         <div class="form-group">
-                            <label>成本分类 *</label>
-                            <select id="check_cost_category" required>
+                            <label>分类 *</label>
+                            <select id="check_cost_category" required onchange="">
                                 <option value="">请选择...</option>
                                 <option value="固定资产">固定资产</option>
                                 <option value="商品成本">商品成本</option>
@@ -1380,8 +1385,8 @@
                                 <option value="网店">🛒 网店</option>
                             </select>
                         </div>
-                        <div class="form-group" id="cash_cost_category_group" style="display:none;">
-                            <label>成本分类 *</label>
+                        <div class="form-group" id="cash_cost_category_group" style="display:none !important;">
+                            <label>成本分类（已改为按分类自动判断）</label>
                             <select id="cash_cost_category">
                                 <option value="">请选择...</option>
                                 <option value="固定资产">固定资产</option>
@@ -1397,10 +1402,14 @@
                         <div class="form-group" style="position: relative;">
                             <label>分类 * (输入时自动提示)</label>
                             <input type="text" id="cash_category" required placeholder="输入分类" 
-                                   oninput="showCategoryAutocomplete(this.value)" 
+                                   oninput="showCategoryAutocomplete(this.value); updatePartyField('cash')" onchange="updatePartyField('cash')" 
                                    onkeydown="handleCategoryKeydown(event)"
                                    onblur="setTimeout(() => hideCategoryAutocomplete(), 200)">
                             <div id="categoryAutocomplete" class="autocomplete-items"></div>
+                        </div>
+                        <div class="form-group" id="cash_party_group" style="display:none;">
+                            <label id="cash_party_label">替谁垫付 *</label>
+                            <input type="text" id="cash_party" placeholder="如：宏程" autocomplete="off">
                         </div>
                         <div class="form-group">
                             <label>备注</label>
@@ -1974,7 +1983,8 @@
             prepayClients: 'finance_prepay_clients',
             prepayRecords: 'finance_prepay_records',
             nwDraft: 'finance_nw_draft',       // 八方来财：当前草稿（盘点表/货款/待提款）
-            nwMonthly: 'finance_nw_monthly'    // 八方来财：每月盘点记录
+            nwMonthly: 'finance_nw_monthly',   // 八方来财：每月盘点记录
+            categoryGroups: 'finance_category_groups' // 分类 → 大组
         };
         
         const DEFAULT_CATEGORIES = [
@@ -2350,6 +2360,7 @@
             _initSafe('长期备份', ltSnapshotIfNeeded); // 第2层：每天一份长期备份
             _initSafe('导出提醒', renderExportReminder); // 第3层：超过15天没导出就提醒
             _initSafe('离线缓存', initOfflineCache);      // 打开秒开：页面存在本机
+            _initSafe('分类清单', () => { ensureNewCategories(); populateCategorySelects(); });
             _initSafe('侧边栏导航', () => { nrRenderNav(_currentTab || 'dashboard'); nrHideEmptyAlerts(); });
 
             const today = new Date().toISOString().split('T')[0];
@@ -2565,7 +2576,8 @@
             finance_cashflow_weekly: '每周固定款项', finance_cashflow_weekly_excl: '每周固定款项(删除单次)',
             finance_cashflow_weekly_ovr: '每周固定款项(修改单次)',
             finance_prepay_clients: '预充值客户', finance_prepay_records: '预充值流水',
-            finance_nw_draft: '八方来财(草稿)', finance_nw_monthly: '八方来财(月度盘点)'
+            finance_nw_draft: '八方来财(草稿)', finance_nw_monthly: '八方来财(月度盘点)',
+            finance_category_groups: '分类大组设置'
         };
 
         function undoCapture(key) {
@@ -3006,7 +3018,8 @@
             finance_cashflow_weekly: '每周固定款项', finance_cashflow_weekly_ovr: '每周固定款项(修改单次)',
             finance_cashflow_weekly_excl: '每周固定款项(删除单次)', finance_inventory: '库存记录',
             finance_sku: 'SKU', finance_categories: '分类', finance_cash_check: '备用金核对',
-            finance_nw_draft: '八方来财（草稿：盘点表/货款/待提款）', finance_nw_monthly: '八方来财（月度盘点记录）'
+            finance_nw_draft: '八方来财（草稿：盘点表/货款/待提款）', finance_nw_monthly: '八方来财（月度盘点记录）',
+            finance_category_groups: '分类大组设置'
         };
 
         // 状态栏：告诉用户日志是否在正常记录；初始化出错时直接显示原因，方便截图排查
@@ -3437,7 +3450,7 @@
                 list.forEach(c => { m[c.payee] = (m[c.payee] || 0) + Number(c.amount); n[c.payee] = (n[c.payee] || 0) + 1; });
                 return Object.keys(m).map(k => ({ payee: k, amount: m[k], count: n[k] })).sort((a, b) => b.amount - a.amount);
             };
-            const pendingChecks = loadData(STORAGE_KEYS.checks).filter(c => c.status === 'pending');
+            const pendingChecks = loadData(STORAGE_KEYS.checks).filter(c => c.status === 'pending' && !c.transferToAccountId); // 转到自己账户的不是欠款
             const counted = pendingChecks.filter(c => !excludedPayees.has(c.payee));
             const excluded = pendingChecks.filter(c => excludedPayees.has(c.payee));
             const checks = counted.reduce((s, c) => s + Number(c.amount), 0);
@@ -5209,7 +5222,11 @@
             const editId = document.getElementById('bank_edit_id').value;
             const type = document.getElementById('bank_type').value;
             const businessType = type === '收入' ? document.getElementById('bank_business_type').value : '';
-            const costCategory = type === '支出' ? document.getElementById('bank_cost_category').value : '';
+            // 分类（用途）：支出必填，收入选填（收回垫付时选）；成本分类按分类自动判断
+            const bankCategory = (type === '收入' && businessType === '收回垫付') ? '收回垫付'
+                : (type === '支出' || type === '收入') ? (document.getElementById('bank_cost_category').value || '') : '';
+            const costCategory = type === '支出' ? legacyCostCategory(catGroupOf(bankCategory)) : '';
+            const bankParty = catGroupOf(bankCategory) === '代付垫付' ? (document.getElementById('bank_party')?.value || '').trim() : '';
             // 从所选账户读取币种
             const accountId = document.getElementById('bank_account_id')?.value || '';
             const accounts = getBankAccounts();
@@ -5351,8 +5368,12 @@
             }
             
             // 如果是支出且没有选择成本分类，提示用户
-            if (type === '支出' && !costCategory) {
-                alert('⚠️ 请选择成本分类!');
+            if (type === '支出' && !bankCategory) {
+                alert('⚠️ 请选择分类!');
+                return;
+            }
+            if (bankCategory && catGroupOf(bankCategory) === '代付垫付' && !bankParty) {
+                alert('⚠️ 请填写' + (bankCategory === '收回垫付' ? '谁还的' : '替谁垫付'));
                 return;
             }
             
@@ -5410,6 +5431,8 @@
                 type: type,
                 businessType: businessType,
                 costCategory: costCategory,
+                category: bankCategory,
+                party: bankParty,
                 currency: currency,
                 accountId: accountId,
                 entity: document.getElementById('bank_entity').value,
@@ -5544,7 +5567,10 @@
             document.getElementById('bank_notes').value = item.notes || '';
             
             if (item.businessType) document.getElementById('bank_business_type').value = item.businessType;
-            if (item.costCategory) document.getElementById('bank_cost_category').value = item.costCategory;
+            populateCategorySelects();
+            document.getElementById('bank_cost_category').value = item.category || '';
+            updatePartyField('bank');
+            { const _bp = document.getElementById('bank_party'); if (_bp) _bp.value = item.party || ''; }
             // relatedSupplier 在保存时由 bank_source 自动匹配，编辑时 bank_source 已还原，无需单独设置
             
             toggleBankBusinessType();
@@ -5614,7 +5640,7 @@
             if (type === '收入') {
                 businessTypeGroup.style.visibility = 'visible';
                 businessTypeSelect.required = true;
-                costCategoryGroup.style.display = 'none';
+                costCategoryGroup.style.display = 'block';   // 收入：分类选填（收回垫付时选）
                 costCategorySelect.required = false;
                 // 根据当前业务类型决定是否显示客户选择器
                 if (prepayClientGroup) {
@@ -5644,10 +5670,18 @@
                 if (prepayClientGroup) prepayClientGroup.style.display = 'none';
             }
             applyBankPrepayFieldMode();
+            populateCategorySelects();
+            const _bcl = document.getElementById('bank_cost_category_label');
+            if (_bcl) _bcl.textContent = type === '收入' ? '分类（选填）' : '分类 *';
+            if (type === '收入' && businessTypeSelect.value === '收回垫付') costCategoryGroup.style.display = 'none';
+            updatePartyField('bank');
         }
 
         function onBankBusinessTypeChange() {
             const btype = document.getElementById('bank_business_type').value;
+            { const g = document.getElementById('bank_cost_category_group');
+              if (g && document.getElementById('bank_type')?.value === '收入') g.style.display = btype === '收回垫付' ? 'none' : 'block';
+              updatePartyField('bank'); }
             const prepayClientGroup = document.getElementById('bank_prepay_client_group');
             if (!prepayClientGroup) return;
             if (btype === '客户预充值') {
@@ -6020,13 +6054,13 @@
             const cash = loadData(STORAGE_KEYS.cash);
             const editId = document.getElementById('cash_edit_id').value;
             const type = document.getElementById('cash_type').value;
-            const costCategory = type === '支出' ? document.getElementById('cash_cost_category').value : '';
-            
-            // 如果是支出且没有选择成本分类，提示用户
-            if (type === '支出' && !costCategory) {
-                alert('⚠️ 请选择成本分类!');
-                return;
-            }
+            // 成本分类按「分类」自动判断（不再手选）
+            const cashCat = (document.getElementById('cash_category').value || '').trim();
+            const costCategory = type === '支出' ? legacyCostCategory(catGroupOf(cashCat)) : '';
+            const cashParty = (document.getElementById('cash_party')?.value || '').trim();
+            if (catGroupOf(cashCat) === '代付垫付' && !cashParty) { alert('⚠️ 请填写' + (cashCat === '收回垫付' ? '谁还的' : '替谁垫付')); return; }
+            // 新分类自动加入分类清单
+            if (cashCat) { const cl = loadData(STORAGE_KEYS.categories); if (!cl.includes(cashCat)) saveData(STORAGE_KEYS.categories, cl.concat([cashCat])); }
             
             const formData = {
                 date: document.getElementById('cash_date').value,
@@ -6035,6 +6069,7 @@
                 entity: document.getElementById('cash_entity').value,
                 amount: parseFloat(document.getElementById('cash_amount').value),
                 category: document.getElementById('cash_category').value,
+                party: cashParty,
                 notes: document.getElementById('cash_notes').value
             };
             
@@ -6087,7 +6122,7 @@
             const costCategoryGroup = document.getElementById('cash_cost_category_group');
             const costCategorySelect = document.getElementById('cash_cost_category');
             
-            if (type === '支出') {
+            if (false) { // 成本分类改为按分类自动判断，不再显示
                 costCategoryGroup.style.display = 'block';
                 costCategorySelect.required = true;
             } else {
@@ -6108,6 +6143,8 @@
             document.getElementById('cash_amount').value = item.amount;
             document.getElementById('cash_category').value = item.category;
             document.getElementById('cash_notes').value = item.notes || '';
+            updatePartyField('cash');
+            const _cp = document.getElementById('cash_party'); if (_cp) _cp.value = item.party || '';
             
             if (item.costCategory) {
                 document.getElementById('cash_cost_category').value = item.costCategory;
@@ -6395,17 +6432,175 @@
             categoryFilteredList = [];
         }
         
-        function manageCategories() {
-            const categories = loadData(STORAGE_KEYS.categories);
-            const current = categories.join(', ');
-            const newList = prompt('管理分类(用逗号分隔):', current);
-            
-            if (newList !== null) {
-                const updated = newList.split(',').map(c => c.trim()).filter(c => c);
-                saveData(STORAGE_KEYS.categories, updated);
-                alert('✅ 分类已更新!');
-            }
+        // ========== 分类大组（用途 → 固定/变动/不算）START ==========
+        // 你只选「分类」（财务要的用途）；系统自动归到大组，再判断固定/变动/不算经营成本，用于每月花费和保本线。
+        const CAT_GROUPS = [
+            { name: '进货', nature: '变动' }, { name: '人工', nature: '固定' }, { name: '场地', nature: '固定' },
+            { name: '物流包装', nature: '变动' }, { name: '推广', nature: '变动' }, { name: '税费与手续费', nature: '变动' },
+            { name: '日常杂费', nature: '固定' }, { name: '资产投入', nature: '不算' }, { name: '股东与借款往来', nature: '不算' },
+            { name: '代付垫付', nature: '不算' }, { name: '内部转账', nature: '不算' }
+        ];
+        const CAT_GROUP_RULES = [
+            [/垫付/, '代付垫付'], [/转到自己账户|账户间转账|内部转账/, '内部转账'],
+            [/股东|借款|还款|分红|贷款/, '股东与借款往来'], [/设备|装修|固定资产/, '资产投入'],
+            [/货款|进货|采购/, '进货'], [/工资|13薪|奖励|福利|提成|社保|SSS|PhilHealth|Pag-?IBIG|伙食/i, '人工'],
+            [/房租|租金|水电|通信|网络|wifi|桶装水|电费|水费/i, '场地'],
+            [/LALA|车费|运费|快递|耗材|气泡|包装|胶带/i, '物流包装'], [/广告|推广|达人|佣金/, '推广'],
+            [/税|手续费|BIR/i, '税费与手续费'], [/车辆|油费|加油|保养|办公|仓库用品|其他/, '日常杂费']
+        ];
+        const NEW_DEFAULT_CATEGORIES = ['车辆费用', '员工福利', '代付垫付', '收回垫付', '房租', '转到自己账户'];
+
+        function getCategoryGroupMap() {
+            try { const v = JSON.parse(localStorage.getItem(STORAGE_KEYS.categoryGroups) || '{}'); return (v && typeof v === 'object' && !Array.isArray(v)) ? v : {}; }
+            catch (e) { return {}; }
         }
+        function catGroupOf(cat) {
+            if (!cat) return '待归类';
+            const m = getCategoryGroupMap();
+            if (m[cat]) return m[cat];
+            if (cat === '收回垫付') return '代付垫付';
+            const hit = CAT_GROUP_RULES.find(([re]) => re.test(cat));
+            return hit ? hit[1] : '待归类';
+        }
+        function natureOf(group) { return (CAT_GROUPS.find(g => g.name === group) || {}).nature || '待归类'; }
+        // 自动推出旧的「成本分类」（系统内保留，给旧功能用；导出不再输出）
+        function legacyCostCategory(group) {
+            if (group === '进货') return '商品成本';
+            if (group === '资产投入') return '固定资产';
+            const n = natureOf(group);
+            return n === '固定' ? '固定运营成本' : n === '变动' ? '变动成本' : '';
+        }
+        // 一条记录属于哪个大组（旧记录没有分类时，用原来的成本分类推断）
+        function recordGroup(r) {
+            if (r.category) return catGroupOf(r.category);
+            if (r.costCategory === '商品成本' || r.relatedSupplier) return '进货';
+            if (r.costCategory === '固定资产') return '资产投入';
+            return '待归类';
+        }
+        function ensureNewCategories() {
+            if (localStorage.getItem('finance_cat_v2_done')) return;
+            const cats = loadData(STORAGE_KEYS.categories);
+            const add = NEW_DEFAULT_CATEGORIES.filter(c => !cats.includes(c));
+            if (add.length) saveData(STORAGE_KEYS.categories, cats.concat(add));
+            localStorage.setItem('finance_cat_v2_done', '1');
+        }
+        function _catOptionsHtml(selected, placeholder) {
+            const cats = loadData(STORAGE_KEYS.categories);
+            const byGroup = {};
+            cats.forEach(c => { const g = catGroupOf(c); (byGroup[g] = byGroup[g] || []).push(c); });
+            const order = CAT_GROUPS.map(g => g.name).concat(['待归类']);
+            const esc = s => escapeHtmlAudit(s);
+            let html = `<option value="">${placeholder || '请选择分类...'}</option>`;
+            order.forEach(g => {
+                if (!byGroup[g]) return;
+                const n = natureOf(g);
+                html += `<optgroup label="${g}${n === '待归类' ? '' : '（' + (n === '不算' ? '不算经营成本' : n) + '）'}">` +
+                    byGroup[g].map(c => `<option value="${esc(c)}" ${c === selected ? 'selected' : ''}>${esc(c)}</option>`).join('') + '</optgroup>';
+            });
+            if (selected && !cats.includes(selected)) html += `<option value="${esc(selected)}" selected>${esc(selected)}</option>`;
+            return html;
+        }
+        function populateCategorySelects() {
+            ['bank_cost_category', 'check_cost_category'].forEach(id => {
+                const sel = document.getElementById(id);
+                if (!sel) return;
+                const cur = sel.value;
+                sel.innerHTML = _catOptionsHtml(cur);
+                sel.value = cur;
+            });
+        }
+        // 「替谁垫付 / 谁还的」输入框：分类属于代付垫付时显示
+        function updatePartyField(prefix) {
+            let cat = document.getElementById(prefix === 'cash' ? 'cash_category' : 'bank_cost_category')?.value || '';
+            if (prefix === 'bank' && document.getElementById('bank_type')?.value === '收入' && document.getElementById('bank_business_type')?.value === '收回垫付') cat = '收回垫付';
+            const grp = document.getElementById(prefix + '_party_group');
+            const input = document.getElementById(prefix + '_party');
+            if (!grp || !input) return;
+            const show = catGroupOf(cat) === '代付垫付';
+            grp.style.display = show ? '' : 'none';
+            input.required = show;
+            const lbl = document.getElementById(prefix + '_party_label');
+            if (lbl) lbl.textContent = cat === '收回垫付' ? '谁还的 *' : '替谁垫付 *';
+            if (!show) input.value = '';
+        }
+
+        // ── 管理分类：增加 / 删除 / 设置属于哪个大组 ──
+        function manageCategories() {
+            let box = document.getElementById('nr_cat_mgr');
+            if (!box) {
+                box = document.createElement('div');
+                box.id = 'nr_cat_mgr';
+                box.style.cssText = 'position:fixed;inset:0;z-index:10001;background:rgba(0,0,0,0.35);display:flex;align-items:flex-start;justify-content:center;padding:40px 16px;overflow-y:auto;';
+                box.onclick = (e) => { if (e.target === box) closeCategoryManager(); };
+                document.body.appendChild(box);
+            }
+            renderCategoryManager();
+        }
+        function closeCategoryManager() {
+            document.getElementById('nr_cat_mgr')?.remove();
+            populateCategorySelects();
+            refreshCurrentTab();
+        }
+        function _catUsage(cat) {
+            return loadData(STORAGE_KEYS.cash).filter(r => r.category === cat).length +
+                loadData(STORAGE_KEYS.bank).filter(r => r.category === cat).length +
+                loadData(STORAGE_KEYS.checks).filter(r => r.category === cat).length;
+        }
+        function renderCategoryManager() {
+            const box = document.getElementById('nr_cat_mgr');
+            if (!box) return;
+            const cats = loadData(STORAGE_KEYS.categories);
+            const esc = s => escapeHtmlAudit(s);
+            const groupSel = (cur, onchange) => `<select onchange="${onchange}" style="padding:6px 8px;">` +
+                CAT_GROUPS.map(g => `<option value="${g.name}" ${g.name === cur ? 'selected' : ''}>${g.name}（${g.nature === '不算' ? '不算经营成本' : g.nature}）</option>`).join('') +
+                (cur === '待归类' ? '<option value="待归类" selected>待归类</option>' : '') + '</select>';
+            const rows = cats.map((c, i) => `<tr style="border-bottom:1px solid #f0f0f3;">
+                <td style="padding:8px 10px;">${esc(c)}</td>
+                <td style="padding:8px 10px;">${groupSel(catGroupOf(c), `setCategoryGroup(${i}, this.value)`)}</td>
+                <td style="padding:8px 10px;color:#86868b;font-size:12px;text-align:right;">${_catUsage(c)} 条</td>
+                <td style="padding:8px 10px;"><button class="btn btn-danger btn-sm" onclick="deleteCategory(${i})">删除</button></td></tr>`).join('');
+            box.innerHTML = `<div style="background:#fff;border-radius:18px;max-width:640px;width:100%;padding:24px 26px;box-shadow:0 20px 60px rgba(0,0,0,0.25);">
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+                    <h3 style="margin:0;">管理分类 Categories</h3>
+                    <button class="btn btn-secondary btn-sm" onclick="closeCategoryManager()">完成</button></div>
+                <p style="color:#6e6e73;font-size:13px;margin:0 0 14px;">分类是记账时选的「用途」（财务看的）；大组决定它算固定成本、变动成本还是不算经营成本（你看保本线用）。备用金、银行、支票共用这一份清单。</p>
+                <div style="display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap;">
+                    <input id="nr_cat_new" placeholder="新分类名称，如：网络费" style="flex:1;min-width:160px;padding:8px 10px;">
+                    <select id="nr_cat_new_group" style="padding:8px;">${CAT_GROUPS.map(g => `<option value="${g.name}">${g.name}</option>`).join('')}</select>
+                    <button class="btn btn-primary btn-sm" onclick="addCategoryFromMgr()">＋ 添加</button></div>
+                <div style="max-height:60vh;overflow-y:auto;"><table style="width:100%;border-collapse:collapse;font-size:14px;">
+                    <thead><tr style="color:#86868b;font-size:12px;text-align:left;"><th style="padding:6px 10px;">分类</th><th style="padding:6px 10px;">属于哪个大组</th><th style="padding:6px 10px;text-align:right;">在用</th><th></th></tr></thead>
+                    <tbody>${rows}</tbody></table></div></div>`;
+        }
+        function setCategoryGroup(i, group) {
+            const cat = loadData(STORAGE_KEYS.categories)[i];
+            if (!cat) return;
+            const m = getCategoryGroupMap();
+            m[cat] = group;
+            saveData(STORAGE_KEYS.categoryGroups, m);
+            showToast(`「${cat}」已归到「${group}」`);
+        }
+        function addCategoryFromMgr() {
+            const name = (document.getElementById('nr_cat_new')?.value || '').trim();
+            const group = document.getElementById('nr_cat_new_group')?.value;
+            if (!name) { alert('请输入分类名称'); return; }
+            const cats = loadData(STORAGE_KEYS.categories);
+            if (cats.includes(name)) { alert('这个分类已经有了'); return; }
+            saveData(STORAGE_KEYS.categories, cats.concat([name]));
+            const m = getCategoryGroupMap(); m[name] = group; saveData(STORAGE_KEYS.categoryGroups, m);
+            renderCategoryManager();
+        }
+        function deleteCategory(i) {
+            const cats = loadData(STORAGE_KEYS.categories);
+            const cat = cats[i];
+            if (!cat) return;
+            const used = _catUsage(cat);
+            if (!confirm(`删除分类「${cat}」？` + (used ? `\n\n有 ${used} 条记录在用这个分类，删除后这些记录保留原来的名字，不会丢。` : ''))) return;
+            cats.splice(i, 1);
+            saveData(STORAGE_KEYS.categories, cats);
+            renderCategoryManager();
+        }
+        // ========== 分类大组 END ==========
         /* ========== MODULE: CASH END ========== */
         
         /* ========== MODULE: CASH_CHECK START ========== */
@@ -6875,8 +7070,10 @@
             const checkPayeeSelect = document.getElementById('check_payee_select');
             if (checkPayeeSelect) {
                 const cur = checkPayeeSelect.value;
+                const ownAccs = getActiveBankAccounts().filter(a => a.currency === 'PHP');
                 checkPayeeSelect.innerHTML = '<option value="">请选择...</option>' +
-                    names.map(n => `<option value="${n}" ${n === cur ? 'selected' : ''}>${n}</option>`).join('') +
+                    '<optgroup label="供应商">' + names.map(n => `<option value="${n}" ${n === cur ? 'selected' : ''}>${n}</option>`).join('') + '</optgroup>' +
+                    (ownAccs.length ? '<optgroup label="🏦 转到我的账户（不算支出）">' + ownAccs.map(a => `<option value="__ACC__:${a.id}" ${('__ACC__:' + a.id) === cur ? 'selected' : ''}>${a.name}</option>`).join('') + '</optgroup>' : '') +
                     '<option value="__OTHER__">✏️ 其他（手动输入）</option>';
             }
             
@@ -6899,6 +7096,14 @@
         function toggleCheckPayeeOther() {
             const sel = document.getElementById('check_payee_select');
             const other = document.getElementById('check_payee_other');
+            // 自动选分类：供应商 → 供应商货款；我的账户 → 转到自己账户
+            const catSel = document.getElementById('check_cost_category');
+            if (catSel) {
+                populateCategorySelects();
+                const supplierNames = loadData(STORAGE_KEYS.supplierMgmt).map(s => s.name);
+                if (sel.value.startsWith('__ACC__:')) catSel.value = '转到自己账户';
+                else if (supplierNames.includes(sel.value) && !catSel.value) catSel.value = '供应商货款';
+            }
             if (sel.value === '__OTHER__') {
                 other.style.display = 'block';
                 other.required = true;
@@ -6912,6 +7117,10 @@
         
         function getCheckPayeeValue() {
             const sel = document.getElementById('check_payee_select');
+            if (sel.value.startsWith('__ACC__:')) {
+                const acc = getBankAccounts().find(a => String(a.id) === sel.value.slice(8));
+                return acc ? acc.name : '';
+            }
             if (sel.value === '__OTHER__') {
                 return document.getElementById('check_payee_other').value.trim();
             }
@@ -7229,7 +7438,7 @@
             const now = new Date();
             const thisMonthBank = phpBank.filter(b => {
                 const d = new Date(b.date);
-                return b.type === '收入' && d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear();
+                return b.type === '收入' && b.businessType !== '收回垫付' && d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear(); // 收回垫付不是营业收入
             });
             const monthIncome = thisMonthBank.reduce((sum, b) => sum + Number(b.amount), 0);
             
@@ -7532,12 +7741,12 @@
                     } else if (item.type === '收入' || item.type === '从银行提取') {
                         income = item.amount;
                         if (isCash) {
-                            summary = item.notes || item.category || item.source || '收入';
+                            summary = item.category ? (item.category + (item.party ? '（' + item.party + '）' : '') + (item.notes ? '：' + item.notes : '')) : (item.notes || item.source || '收入');
                         } else if (item.type === '收入' && item.businessType === '客户预充值') {
                             // 预充值：摘要固定为「客户预充值」，对方单位列仍是对方户名，不再重复客户名
                             summary = '客户预充值' + (item.notes ? '：' + item.notes : '');
                         } else {
-                            summary = item.notes || item.source || '收入';
+                            summary = item.category ? (item.category + (item.party ? '（' + item.party + '）' : '') + (item.notes ? '：' + item.notes : '')) : (item.notes || item.source || '收入');
                         }
                     } else if (item.type === '支出') {
                         outcome = item.amount;
@@ -7548,11 +7757,8 @@
                             const matchedCheck = checks.find(c => String(c.checkNumber) === checkNo);
                             summary = '支票' + checkNo + '兑现' + (matchedCheck && matchedCheck.notes ? '：' + matchedCheck.notes : '');
                         } else {
-                            if (isCash) {
-                                summary = item.notes || item.category || item.source || '支出';
-                            } else {
-                                summary = item.notes || item.source || '支出';
-                            }
+                            // 摘要 = 分类（用途）：备注，财务一眼看懂钱干什么用
+                            summary = item.category ? (item.category + (item.party ? '（' + item.party + '）' : '') + (item.notes ? '：' + item.notes : '')) : (item.notes || item.source || '支出');
                         }
                     } else if (item.type === '转出至备用金') {
                         outcome = item.amount;
@@ -7694,7 +7900,7 @@
                 ['支票登记簿'],
                 [`报表期间: ${displayStart} 至 ${displayEnd}`],
                 [],
-                ['支票号', '开票日期', '到期日期', '金额(₱)', '收款人', '归属', '成本分类', '状态', '备注']
+                ['支票号', '开票日期', '到期日期', '金额(₱)', '收款人', '归属', '用途', '状态', '备注']
             ];
             const periodChecks = filterByDueDate(checks).sort((a, b) => a.dueDate.localeCompare(b.dueDate));
             const statusMap = { 'pending': '待兑现', 'cashed': '已兑现', 'bounced': '跳票', 'void': '作废' };
@@ -7707,7 +7913,7 @@
                     c.amount,
                     c.payee,
                     c.entity || '',
-                    c.costCategory || '',
+                    c.category || '',
                     statusMap[c.status] || c.status,
                     c.notes || ''
                 ]);
@@ -7888,7 +8094,7 @@
                 cashflow: loadData(STORAGE_KEYS.cashflow)
             };
             // 补齐原来漏掉的表（每周固定款项及其单次修改/删除），保证用备份能完整恢复
-            ['cashflowWeekly', 'cashflowWeeklyExcl', 'cashflowWeeklyOvr', 'nwDraft', 'nwMonthly'].forEach(name => {
+            ['cashflowWeekly', 'cashflowWeeklyExcl', 'cashflowWeeklyOvr', 'nwDraft', 'nwMonthly', 'categoryGroups'].forEach(name => {
                 const raw = localStorage.getItem(STORAGE_KEYS[name]);
                 if (raw) { try { data[name] = JSON.parse(raw); } catch (e) {} }
             });
@@ -7981,6 +8187,7 @@
                     if (data.cashflowWeeklyOvr) saveData(STORAGE_KEYS.cashflowWeeklyOvr, data.cashflowWeeklyOvr);
                     if (data.nwDraft) saveData(STORAGE_KEYS.nwDraft, data.nwDraft);
                     if (data.nwMonthly) saveData(STORAGE_KEYS.nwMonthly, data.nwMonthly);
+                    if (data.categoryGroups) saveData(STORAGE_KEYS.categoryGroups, data.categoryGroups);
                     
                     // 重新执行迁移（如果是旧版备份）
                     localStorage.removeItem('finance_migration_v4_3_done');
@@ -8146,7 +8353,7 @@
             const currentYear = now.getFullYear();
             const monthlyIncome = phpBank.filter(b => {
                 const itemDate = new Date(b.date);
-                return b.type === '收入' && 
+                return b.type === '收入' && b.businessType !== '收回垫付' && // 收回垫付不是营业收入
                        itemDate.getMonth() === currentMonth && 
                        itemDate.getFullYear() === currentYear;
             });
@@ -8212,26 +8419,33 @@
         /* ========== GOOGLE SHEETS SYNC END ========== */
         
         /* ========== MODULE: OVERVIEW START ========== */
-        // ========== 每月花费分析（原收支总览改造）START ==========
-        // 只算菲币；排除：期初余额、银行↔备用金划转、成对记录中的换汇（含人民币一侧）；
-        // 菲币成对记录（账户间转账/内部结算/内部换汇的菲币侧）互相抵消，差额（手续费）计为变动成本。
-        const MS_CATS = ['固定运营成本', '商品成本', '变动成本', '固定资产', '未分类'];
-        const MS_COLORS = { '固定运营成本': '#d70015', '商品成本': '#8944ab', '变动成本': '#c93400', '固定资产': '#0071e3', '未分类': '#8e8e93' };
-        let _msMonth = null, _msCatFilter = '';
+        // ========== 每月花费分析（按分类大组）START ==========
+        // 只算菲币；排除：期初余额、银行↔备用金划转、换汇（含人民币一侧）；
+        // 菲币成对记录（账户间转账/内部结算/支票转到自己账户）互相抵消，差额（手续费）计入「税费与手续费」。
+        // 支出按分类 → 大组 → 固定/变动/不算经营成本；「不算」的单独列出（资产投入、股东借款、代付垫付、内部转账）。
+        const MS_OP_GROUPS = ['人工', '场地', '日常杂费', '进货', '物流包装', '推广', '税费与手续费', '待归类'];
+        const MS_NONOP_GROUPS = ['资产投入', '股东与借款往来', '代付垫付', '内部转账'];
+        const MS_COLORS = { '人工': '#d70015', '场地': '#ff6b00', '日常杂费': '#b8860b', '进货': '#8944ab', '物流包装': '#0a84ff',
+            '推广': '#30b0c7', '税费与手续费': '#5e5ce6', '待归类': '#8e8e93', '资产投入': '#636366', '股东与借款往来': '#636366', '代付垫付': '#636366', '内部转账': '#636366' };
+        let _msMonth = null, _msCatFilter = '', _msOpenParty = null;
 
         function msCollect(entityFilter) {
             const bank = loadData(STORAGE_KEYS.bank);
             const cash = loadData(STORAGE_KEYS.cash);
-            const out = []; // {date, month, entity, kind:'收入'|'支出', cat, amount, account, source, notes}
+            const out = [];
             const pairs = {};
+            const push = (r, src) => {
+                const grp = r.type === '支出' ? recordGroup(r) : (r.category === '收回垫付' ? '代付垫付' : (r.category ? catGroupOf(r.category) : ''));
+                out.push({ src, id: r.id, date: r.date, entity: getEntity(r), kind: r.type, category: r.category || '',
+                    group: grp, nature: r.type === '支出' ? natureOf(grp) : '', amount: Number(r.amount),
+                    account: src === 'bank' ? '银行' : '备用金', source: src === 'bank' ? (r.source || '') : '', party: r.party || '', notes: r.notes || '' });
+            };
             bank.forEach(b => {
                 if (b.settlementPairId) { (pairs[b.settlementPairId] = pairs[b.settlementPairId] || []).push(b); return; }
                 if (getCurrency(b) !== 'PHP') return;
                 if (b.type !== '收入' && b.type !== '支出') return;
-                out.push({ date: b.date, entity: getEntity(b), kind: b.type, cat: b.type === '支出' ? (b.costCategory || '未分类') : '',
-                    amount: Number(b.amount), account: '银行', source: b.source || '', notes: b.notes || '' });
+                push(b, 'bank');
             });
-            // 成对记录：有人民币一侧 = 换汇，不算；纯菲币 = 转账/结算，只算差额（手续费）
             Object.values(pairs).forEach(list => {
                 if (list.some(b => getCurrency(b) !== 'PHP')) return;
                 const outAmt = list.filter(b => b.type === '支出').reduce((s, b) => s + Number(b.amount), 0);
@@ -8239,27 +8453,54 @@
                 const fee = Math.round((outAmt - inAmt) * 100) / 100;
                 if (fee > 0) {
                     const first = list.find(b => b.type === '支出') || list[0];
-                    out.push({ date: first.date, entity: getEntity(first), kind: '支出', cat: '变动成本', amount: fee, account: '银行',
-                        source: '转账手续费', notes: first.notes || '' });
+                    out.push({ src: 'fee', id: first.id, date: first.date, entity: getEntity(first), kind: '支出', category: '转账手续费',
+                        group: '税费与手续费', nature: '变动', amount: fee, account: '银行', source: '转账手续费', party: '', notes: first.notes || '' });
                 }
             });
-            cash.forEach(c => {
-                if (c.type !== '收入' && c.type !== '支出') return;
-                out.push({ date: c.date, entity: getEntity(c), kind: c.type, cat: c.type === '支出' ? (c.costCategory || '未分类') : '',
-                    amount: Number(c.amount), account: '备用金', source: c.category || '', notes: c.notes || '' });
-            });
+            cash.forEach(c => { if (c.type === '收入' || c.type === '支出') push(c, 'cash'); });
             return out.filter(r => r.date && (entityFilter === 'all' || r.entity === entityFilter))
                       .map(r => ({ ...r, month: String(r.date).slice(0, 7) }));
         }
 
         function msSummarize(rows) {
-            const s = { income: 0, expense: 0, cats: {} };
-            MS_CATS.forEach(c => s.cats[c] = 0);
+            const s = { income: 0, opExpense: 0, fixed: 0, variable: 0, pending: 0, groups: {}, nonop: 0 };
+            MS_OP_GROUPS.concat(MS_NONOP_GROUPS).forEach(g => s.groups[g] = 0);
             rows.forEach(r => {
-                if (r.kind === '收入') s.income += r.amount;
-                else { s.expense += r.amount; s.cats[MS_CATS.includes(r.cat) ? r.cat : '未分类'] += r.amount; }
+                if (r.kind === '收入') {
+                    if (r.group !== '代付垫付' && r.group !== '内部转账' && r.group !== '股东与借款往来') s.income += r.amount;
+                    return;
+                }
+                const g = s.groups[r.group] !== undefined ? r.group : '待归类';
+                s.groups[g] += r.amount;
+                if (r.nature === '不算') { s.nonop += r.amount; return; }
+                s.opExpense += r.amount;
+                if (r.nature === '固定') s.fixed += r.amount;
+                else if (r.nature === '变动') s.variable += r.amount;
+                else s.pending += r.amount;
             });
             return s;
+        }
+
+        // 直接在明细里改分类（改的是原始记录，可撤销、记操作日志）
+        function msSetCategory(src, id, cat) {
+            const key = src === 'bank' ? STORAGE_KEYS.bank : STORAGE_KEYS.cash;
+            const list = loadData(key);
+            const r = list.find(x => String(x.id) === String(id));
+            if (!r) return;
+            let party = r.party || '';
+            if (catGroupOf(cat) === '代付垫付') {
+                party = prompt(cat === '收回垫付' ? '谁还的？' : '替谁垫付？', party) ;
+                if (party === null) { refreshOverview(); return; }
+                party = party.trim();
+                if (!party) { alert('需要填写对象'); refreshOverview(); return; }
+            } else party = '';
+            r.category = cat;
+            r.party = party;
+            if (r.type === '支出') r.costCategory = legacyCostCategory(catGroupOf(cat));
+            if (cat) { const cl = loadData(STORAGE_KEYS.categories); if (!cl.includes(cat)) saveData(STORAGE_KEYS.categories, cl.concat([cat])); }
+            saveData(key, list);
+            refreshOverview();
+            showToast(`已改为「${cat}」（${catGroupOf(cat)}）`);
         }
 
         function refreshOverview() {
@@ -8274,47 +8515,71 @@
             const cur = msSummarize(monthRows);
             const prevMonth = months.filter(m => m < _msMonth)[0];
             const prev = prevMonth ? msSummarize(rows.filter(r => r.month === prevMonth)) : null;
-            // 保本线：最近 3 个完整月（不含当月）固定运营成本平均
             const fullMonths = months.filter(m => m < thisMonth).slice(0, 3);
-            const breakEven = fullMonths.length ? fullMonths.reduce((s, m) => s + msSummarize(rows.filter(r => r.month === m)).cats['固定运营成本'], 0) / fullMonths.length : 0;
+            const breakEven = fullMonths.length ? fullMonths.reduce((s, m) => s + msSummarize(rows.filter(r => r.month === m)).fixed, 0) / fullMonths.length : 0;
             const M = v => formatMoney(v, 'PHP');
-            const diff = prev ? cur.expense - prev.expense : null;
+            const esc = s => escapeHtmlAudit(s == null ? '' : s);
+            const diff = prev ? cur.opExpense - prev.opExpense : null;
 
             const monthOpts = [...new Set([thisMonth].concat(months))].sort().reverse()
                 .map(m => `<option value="${m}" ${m === _msMonth ? 'selected' : ''}>${m.replace('-', ' 年 ')} 月</option>`).join('');
 
-            const maxCat = Math.max(1, ...MS_CATS.map(c => cur.cats[c]));
-            const catBars = MS_CATS.map(c => {
-                const v = cur.cats[c];
-                const pct = cur.expense ? Math.round(v / cur.expense * 100) : 0;
-                return `<div onclick="_msCatFilter = _msCatFilter === '${c}' ? '' : '${c}'; refreshOverview();" style="cursor:pointer;padding:8px 10px;border-radius:10px;${_msCatFilter === c ? 'background:#f0f6ff;' : ''}">
+            const bar = (g, v, total, max) => {
+                const pct = total ? Math.round(v / total * 100) : 0;
+                return `<div onclick="_msCatFilter = _msCatFilter === '${g}' ? '' : '${g}'; refreshOverview();" style="cursor:pointer;padding:8px 10px;border-radius:10px;${_msCatFilter === g ? 'background:#f0f6ff;' : ''}">
                     <div style="display:flex;justify-content:space-between;font-size:14px;margin-bottom:6px;">
-                        <span><span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:${MS_COLORS[c]};margin-right:8px;"></span>${c}</span>
-                        <span style="font-weight:600;">${M(v)} <span style="color:#86868b;font-weight:400;font-size:12px;margin-left:6px;">${pct}%</span></span></div>
-                    <div style="height:6px;background:#f0f0f3;border-radius:3px;overflow:hidden;"><div style="height:100%;width:${v / maxCat * 100}%;background:${MS_COLORS[c]};border-radius:3px;"></div></div>
-                </div>`;
-            }).join('');
+                        <span><span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:${MS_COLORS[g]};margin-right:8px;"></span>${g}
+                            <span style="font-size:11px;color:#86868b;margin-left:4px;">${g === '待归类' ? '需要你补分类' : natureOf(g) === '不算' ? '' : natureOf(g) + '成本'}</span></span>
+                        <span style="font-weight:600;">${M(v)} ${total ? `<span style="color:#86868b;font-weight:400;font-size:12px;margin-left:6px;">${pct}%</span>` : ''}</span></div>
+                    <div style="height:6px;background:#f0f0f3;border-radius:3px;overflow:hidden;"><div style="height:100%;width:${max ? v / max * 100 : 0}%;background:${MS_COLORS[g]};border-radius:3px;"></div></div></div>`;
+            };
+            const opMax = Math.max(1, ...MS_OP_GROUPS.map(g => cur.groups[g]));
+            const opBars = MS_OP_GROUPS.filter(g => cur.groups[g] || g !== '待归类').map(g => bar(g, cur.groups[g], cur.opExpense, opMax)).join('');
+            const nonMax = Math.max(1, ...MS_NONOP_GROUPS.map(g => cur.groups[g]));
+            const nonBars = MS_NONOP_GROUPS.map(g => bar(g, cur.groups[g], 0, nonMax)).join('');
 
             const last12 = months.slice(0, 12);
             const tableRows = last12.map(m => {
                 const s = msSummarize(rows.filter(r => r.month === m));
+                const c = v => v ? M(v) : '<span style="color:#c7c7cc;">—</span>';
                 return `<tr style="${m === _msMonth ? 'background:#f0f6ff;' : ''}cursor:pointer;" onclick="_msMonth='${m}'; refreshOverview();">
-                    <td style="font-weight:500;">${m}</td><td style="text-align:right;color:#1a8e3c;">${M(s.income)}</td>
-                    ${MS_CATS.map(c => `<td style="text-align:right;">${s.cats[c] ? M(s.cats[c]) : '<span style="color:#c7c7cc;">—</span>'}</td>`).join('')}
-                    <td style="text-align:right;font-weight:600;">${M(s.expense)}</td></tr>`;
+                    <td style="font-weight:500;">${m}</td><td style="text-align:right;color:#1a8e3c;">${c(s.income)}</td>
+                    <td style="text-align:right;">${c(s.fixed)}</td><td style="text-align:right;">${c(s.variable)}</td>
+                    <td style="text-align:right;color:#8e8e93;">${c(s.pending)}</td>
+                    <td style="text-align:right;font-weight:600;">${M(s.opExpense)}</td>
+                    <td style="text-align:right;color:#8e8e93;">${c(s.nonop)}</td></tr>`;
             }).join('');
 
-            const detail = monthRows.filter(r => !_msCatFilter || (r.kind === '支出' && r.cat === _msCatFilter))
+            // 待收回（全部时间，按对象）
+            const parties = {};
+            rows.filter(r => r.group === '代付垫付').forEach(r => {
+                const k = r.party || '（未填对象）';
+                const p = parties[k] = parties[k] || { paid: 0, back: 0, list: [] };
+                if (r.kind === '支出') p.paid += r.amount; else p.back += r.amount;
+                p.list.push(r);
+            });
+            const partyRows = Object.keys(parties).map(k => ({ k, ...parties[k], bal: Math.round((parties[k].paid - parties[k].back) * 100) / 100 }))
+                .filter(p => p.bal !== 0).sort((a, b) => b.bal - a.bal);
+            const partyHtml = partyRows.length ? partyRows.map(p => `<tr style="cursor:pointer;" onclick="_msOpenParty = _msOpenParty === ${esc(JSON.stringify(p.k))} ? null : ${esc(JSON.stringify(p.k))}; refreshOverview();">
+                    <td style="font-weight:500;">${esc(p.k)}</td><td style="text-align:right;">${M(p.paid)} <span style="color:#86868b;font-size:12px;">(${p.list.filter(x => x.kind === '支出').length}笔)</span></td>
+                    <td style="text-align:right;">${M(p.back)}</td><td style="text-align:right;font-weight:700;color:${p.bal > 0 ? '#d70015' : '#1a8e3c'};">${M(p.bal)}</td></tr>
+                    ${_msOpenParty === p.k ? `<tr><td colspan="4" style="background:#fafafa;font-size:13px;">${p.list.sort((a, b) => String(a.date).localeCompare(String(b.date))).map(x =>
+                        `<div>${x.date} · ${x.kind === '支出' ? '垫付' : '收回'} ${M(x.amount)} · ${x.account}${x.notes ? ' · ' + esc(x.notes) : ''}</div>`).join('')}</td></tr>` : ''}`).join('') : '';
+
+            const detail = monthRows.filter(r => !_msCatFilter || (r.kind === '支出' && r.group === _msCatFilter))
                 .sort((a, b) => String(b.date).localeCompare(String(a.date)));
-            const esc = s => escapeHtmlAudit(s == null ? '' : s);
+            const catSelect = r => r.src === 'fee' ? '<span style="color:#86868b;">转账手续费</span>' :
+                `<select onchange="msSetCategory('${r.src}', ${esc(JSON.stringify(String(r.id)))}, this.value)" style="padding:4px 6px;font-size:13px;max-width:150px;${r.kind === '支出' && r.group === '待归类' ? 'border-color:#ff9500;background:#fff8ec;' : ''}">${_catOptionsHtml(r.category, r.kind === '收入' ? '（无）' : '待归类')}</select>`;
             const detailRows = detail.map(r => `<tr>
                 <td>${r.date}</td><td>${r.account}</td><td>${entityBadge(r.entity)}</td>
-                <td>${r.kind === '支出' ? `<span style="color:${MS_COLORS[r.cat] || '#8e8e93'};">${r.cat}</span>` : '<span style="color:#1a8e3c;">收入</span>'}</td>
+                <td>${catSelect(r)}</td>
+                <td style="font-size:12px;color:${MS_COLORS[r.group] || '#1a8e3c'};">${r.kind === '支出' ? r.group : (r.group === '代付垫付' ? '收回垫付' : '收入')}</td>
                 <td style="text-align:right;font-weight:600;color:${r.kind === '支出' ? '#1d1d1f' : '#1a8e3c'};">${r.kind === '支出' ? '−' : '+'}${M(r.amount)}</td>
-                <td>${esc(r.source) || '-'}</td><td style="color:#6e6e73;">${esc(r.notes) || '-'}</td></tr>`).join('');
+                <td>${esc(r.source || r.party) || '-'}</td><td style="color:#6e6e73;">${esc(r.notes) || '-'}</td></tr>`).join('');
 
             const kpi = (label, val, sub, color) => `<div class="stat-card"><div class="stat-card-label">${label}</div>
                 <div class="stat-card-value" style="${color ? `color:${color} !important;` : ''}">${val}</div><div class="stat-card-subtitle">${sub}</div></div>`;
+            const pendingCount = monthRows.filter(r => r.kind === '支出' && r.group === '待归类').length;
 
             root.innerHTML = `
                 <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-bottom:22px;">
@@ -8324,29 +8589,43 @@
                         <option value="仓库" ${entity === '仓库' ? 'selected' : ''}>仓库</option>
                         <option value="网店" ${entity === '网店' ? 'selected' : ''}>网店</option>
                     </select>
-                    <span style="font-size:12px;color:#86868b;">只算菲币；转账、换汇、银行↔备用金划转不算花费（转账手续费算）</span>
+                    <button class="btn btn-secondary btn-sm" onclick="manageCategories()">管理分类</button>
+                    <span style="font-size:12px;color:#86868b;">只算菲币；转账、换汇、划转不算花费（手续费算）</span>
                 </div>
+                ${pendingCount ? `<div style="padding:10px 14px;background:#fff8ec;border-radius:12px;color:#8a5300;font-size:13px;margin-bottom:16px;">⚠️ 本月有 ${pendingCount} 笔支出「待归类」（旧记录没有分类），在下方明细里点分类下拉框补上，数字会更准。</div>` : ''}
                 <div class="stats-grid">
-                    ${kpi('本月支出', M(cur.expense), prev ? `比上月 ${diff >= 0 ? '+' : '−'}${M(Math.abs(diff))}` : '没有上月数据', '#1d1d1f')}
-                    ${kpi('本月收入', M(cur.income), '银行 + 备用金收入', '#1a8e3c')}
-                    ${kpi('本月固定运营成本', M(cur.cats['固定运营成本']), '房租、工资、水电等', '#d70015')}
-                    ${kpi('保本线（每月）', M(breakEven), fullMonths.length ? `近 ${fullMonths.length} 个月固定运营成本平均` : '需要至少 1 个完整月', '#0071e3')}
+                    ${kpi('本月经营支出', M(cur.opExpense), prev ? `比上月 ${diff >= 0 ? '+' : '−'}${M(Math.abs(diff))}` : '没有上月数据', '#1d1d1f')}
+                    ${kpi('本月收入', M(cur.income), '不含收回垫付、转账、借款', '#1a8e3c')}
+                    ${kpi('本月固定成本', M(cur.fixed), '人工 + 场地 + 日常杂费', '#d70015')}
+                    ${kpi('保本线（每月）', M(breakEven), fullMonths.length ? `近 ${fullMonths.length} 个月固定成本平均` : '需要至少 1 个完整月', '#0071e3')}
+                </div>
+                <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:20px;margin-top:20px;">
+                    <div class="dashboard-section" style="margin:0;">
+                        <h3 style="margin-bottom:10px;">经营花费 ${M(cur.opExpense)} <span style="font-size:13px;font-weight:400;color:#86868b;">点某一类看明细</span></h3>
+                        ${cur.opExpense ? opBars : '<p style="color:#86868b;padding:10px;">这个月还没有经营支出</p>'}
+                    </div>
+                    <div class="dashboard-section" style="margin:0;">
+                        <h3 style="margin-bottom:10px;">不算经营成本的钱 ${M(cur.nonop)}</h3>
+                        <p style="font-size:12px;color:#86868b;margin:0 0 6px;">钱离开了账户，但不是经营花掉的</p>
+                        ${nonBars}
+                    </div>
                 </div>
                 <div class="dashboard-section" style="margin-top:20px;">
-                    <h3 style="margin-bottom:10px;">钱花在哪 <span style="font-size:13px;font-weight:400;color:#86868b;">点某一类看明细</span></h3>
-                    ${cur.expense ? catBars : '<p style="color:#86868b;padding:10px;">这个月还没有支出记录</p>'}
+                    <h3 style="margin-bottom:12px;">待收回的垫付 <span style="font-size:13px;font-weight:400;color:#86868b;">按对象汇总，点一行看每一笔</span></h3>
+                    ${partyHtml ? `<table class="data-table" style="box-shadow:none;"><thead><tr><th>对象</th><th style="text-align:right;">垫付合计</th><th style="text-align:right;">已收回</th><th style="text-align:right;">还欠你</th></tr></thead><tbody>${partyHtml}</tbody></table>`
+                        : '<p style="color:#86868b;">没有待收回的垫付。记垫付时分类选「代付垫付」并填对象；对方还钱时记一笔收入，分类选「收回垫付」。</p>'}
                 </div>
                 <div class="dashboard-section" style="margin-top:20px;">
                     <h3 style="margin-bottom:12px;">近 12 个月 <span style="font-size:13px;font-weight:400;color:#86868b;">点某个月切换</span></h3>
                     ${last12.length ? `<div style="overflow-x:auto;"><table class="data-table" style="box-shadow:none;font-size:13px;">
-                        <thead><tr><th>月份</th><th style="text-align:right;">收入</th>${MS_CATS.map(c => `<th style="text-align:right;">${c}</th>`).join('')}<th style="text-align:right;">支出合计</th></tr></thead>
+                        <thead><tr><th>月份</th><th style="text-align:right;">收入</th><th style="text-align:right;">固定成本</th><th style="text-align:right;">变动成本</th><th style="text-align:right;">待归类</th><th style="text-align:right;">经营支出合计</th><th style="text-align:right;">不算经营</th></tr></thead>
                         <tbody>${tableRows}</tbody></table></div>` : '<p style="color:#86868b;">暂无数据</p>'}
                 </div>
                 <div class="dashboard-section" style="margin-top:20px;">
                     <h3 style="margin-bottom:12px;">${_msMonth} 明细${_msCatFilter ? `（${_msCatFilter}） <button class="btn btn-secondary btn-sm" onclick="_msCatFilter=''; refreshOverview();">显示全部</button>` : ''}
-                        <span style="font-size:13px;font-weight:400;color:#86868b;">共 ${detail.length} 条</span></h3>
+                        <span style="font-size:13px;font-weight:400;color:#86868b;">共 ${detail.length} 条 · 分类可以直接改</span></h3>
                     ${detail.length ? `<div style="overflow-x:auto;"><table class="data-table" style="box-shadow:none;">
-                        <thead><tr><th>日期</th><th>账户</th><th>归属</th><th>分类</th><th style="text-align:right;">金额</th><th>对方/分类</th><th>备注</th></tr></thead>
+                        <thead><tr><th>日期</th><th>账户</th><th>归属</th><th>分类（可改）</th><th>大组</th><th style="text-align:right;">金额</th><th>对方/对象</th><th>备注</th></tr></thead>
                         <tbody>${detailRows}</tbody></table></div>` : '<p style="color:#86868b;">暂无记录</p>'}
                 </div>`;
         }
@@ -8430,6 +8709,10 @@
             e.preventDefault();
             const checks = loadData(STORAGE_KEYS.checks);
             const editId = document.getElementById('check_edit_id').value;
+            const _payeeSel = document.getElementById('check_payee_select').value;
+            if (_payeeSel.startsWith('__ACC__:') && _payeeSel.slice(8) === (document.getElementById('check_bank_account')?.value || '')) {
+                alert('⚠️ 转入账户不能和扣款账户是同一个！'); return;
+            }
             
             const formData = {
                 checkNumber: document.getElementById('check_number').value,
@@ -8439,7 +8722,9 @@
                 payee: getCheckPayeeValue(),
                 entity: document.getElementById('check_entity').value,
                 bankAccountId: document.getElementById('check_bank_account')?.value || '',
-                costCategory: document.getElementById('check_cost_category').value,
+                category: document.getElementById('check_cost_category').value,
+                costCategory: legacyCostCategory(catGroupOf(document.getElementById('check_cost_category').value)),
+                transferToAccountId: (document.getElementById('check_payee_select').value.startsWith('__ACC__:') ? document.getElementById('check_payee_select').value.slice(8) : ''),
                 notes: document.getElementById('check_notes').value || '',
                 status: 'pending',
                 relatedExpenseId: null,
@@ -8524,11 +8809,13 @@
             document.getElementById('check_amount').value = check.amount;
             document.getElementById('check_issue_date').value = check.issueDate;
             document.getElementById('check_due_date').value = check.dueDate;
-            setCheckPayeeValue(check.payee);
+            if (check.transferToAccountId) document.getElementById('check_payee_select').value = '__ACC__:' + check.transferToAccountId;
+            else setCheckPayeeValue(check.payee);
             document.getElementById('check_entity').value = getEntity(check);
             const checkAccSel = document.getElementById('check_bank_account');
             if (checkAccSel && check.bankAccountId) checkAccSel.value = check.bankAccountId;
-            document.getElementById('check_cost_category').value = check.costCategory;
+            populateCategorySelects();
+            document.getElementById('check_cost_category').value = check.category || '';
             document.getElementById('check_notes').value = check.notes || '';
             
             document.getElementById('checkForm').scrollIntoView({ behavior: 'smooth' });
@@ -8745,6 +9032,7 @@
                         type: '支出',
                         businessType: '',
                         costCategory: check.costCategory,
+                        category: check.category || '',
                         currency: 'PHP',
                         accountId: accountId,
                         entity: check.entity || '',
@@ -8754,6 +9042,19 @@
                         notes: `支票${check.checkNumber}到期自动兑现`,
                         createdAt: Date.now()
                     };
+                    if (check.transferToAccountId) {
+                        // 转到自己账户：配成一对（扣款账户支出 + 转入账户收入），不算花费
+                        bankExpense.settlementPairId = expenseId;
+                        bankExpense.costCategory = '';
+                        bankExpense.relatedSupplier = '';
+                        bankExpense.notes = `支票${check.checkNumber}到期自动兑现（转到自己账户 ${check.payee}）`;
+                        bank.push({
+                            id: expenseId * 10 + 1, date: check.dueDate, type: '收入', businessType: '自营', costCategory: '',
+                            category: check.category || '', currency: 'PHP', accountId: String(check.transferToAccountId),
+                            entity: check.entity || '', amount: check.amount, source: '支票转入', relatedSupplier: '',
+                            notes: `支票${check.checkNumber}转入（来自扣款账户）`, settlementPairId: expenseId, createdAt: Date.now()
+                        });
+                    }
                     bank.push(bankExpense);
                     
                     check.status = 'cashed';
